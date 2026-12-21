@@ -840,8 +840,8 @@
      uploading to GitHub Pages as index.html, OR enter them
      inside Settings -> Connect Live Server (Supabase).
      ========================================================= */
-  const DEFAULT_SUPABASE_URL = '';
-  const DEFAULT_SUPABASE_ANON_KEY = '';
+  const DEFAULT_SUPABASE_URL = 'https://bappryloqxzlqszlpgkn.supabase.co';
+  const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_OG3svli13gyjvNNIEBkSNg_EvWqRCDm';
 
   const SUPABASE_SQL_SCHEMA = `create table if not exists profiles (
   id uuid primary key references auth.users on delete cascade,
@@ -1807,23 +1807,6 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
         </div>
 
-        <!-- Live Server Connection (Free Supabase) -->
-        <div>
-          <p class="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-wa-teal">Live Server (Free Tier)</p>
-          <div class="p-3 rounded-2xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-wa-darkBorder flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <p class="text-sm font-medium flex items-center gap-1.5">
-                <i data-lucide="cloud" class="w-4 h-4 ${CloudSync.connected ? 'text-emerald-400' : 'text-gray-400'}"></i>
-                Supabase Cloud Sync
-              </p>
-              <p class="text-[11px] text-gray-500 dark:text-wa-darkMuted truncate">${CloudSync.connected ? 'Connected • Live encrypted sync' : 'Not connected (local preview)'}</p>
-            </div>
-            <button id="open-supabase-btn" class="px-3 py-1.5 rounded-full bg-wa-teal text-[#0b141a] text-xs font-bold shrink-0 hover:bg-wa-tealHover transition">
-              ${CloudSync.connected ? 'Manage' : 'Connect'}
-            </button>
-          </div>
-        </div>
-
         <!-- Strong Security Controls -->
         <div>
           <p class="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-wa-teal">Security & Encryption</p>
@@ -1955,7 +1938,6 @@ create policy "Users read only their own chats" on messages for select using (au
     if (suBtn) suBtn.addEventListener('click', () => openAuthModal('username'));
     const sgBtn = document.getElementById('settings-signin-gmail-btn');
     if (sgBtn) sgBtn.addEventListener('click', () => openAuthModal('gmail'));
-    document.getElementById('open-supabase-btn').addEventListener('click', openSupabaseModal);
     document.getElementById('toggle-pin-btn').addEventListener('click', () => {
       if (state.settings.pinEnabled) {
         openPinPad({
