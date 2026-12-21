@@ -504,7 +504,9 @@
     },
 
     async deriveWithRemotePublicKey(contactId, remotePublicJwk) {
-      if (!this.available || !remotePublicJwk || !this.myKeyPair) return this.ensureContactKey(contactId);
+      if (!this.available || !remotePublicJwk || !remotePublicJwk.x || !remotePublicJwk.y || !this.myKeyPair) {
+        return this.ensureContactKey(contactId);
+      }
       const remotePub = await crypto.subtle.importKey(
         'jwk', remotePublicJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, []
       );
@@ -1082,12 +1084,26 @@ create policy "Users read only their own chats" on messages for select using (au
 
     async lookupUserByUsername(rawUsername) {
       const ready = await this.ensureReady();
-      if (!ready || !this.client) return null;
+      if (!ready || !this.client) {
+        showToast('Cloud server not connected', 'alert-circle', 'text-rose-500');
+        return null;
+      }
       const clean = rawUsername.trim().replace(/^@+/, '').toLowerCase();
       try {
-        const { data } = await this.client.from('profiles').select('id, username, public_key_jwk').eq('username', clean).maybeSingle();
-        return data || null;
-      } catch { return null; }
+        const { data, error } = await this.client
+          .from('profiles')
+          .select('id, username, public_key_jwk')
+          .ilike('username', clean)
+          .limit(1);
+        if (error) {
+          showToast('Lookup error: ' + error.message, 'alert-circle', 'text-rose-500');
+          return null;
+        }
+        return (Array.isArray(data) && data.length > 0) ? data[0] : null;
+      } catch (e) {
+        showToast('Lookup failed: ' + (e?.message || 'network error'), 'alert-circle', 'text-rose-500');
+        return null;
+      }
     },
 
     async ensureChatForRemoteSender(senderId) {
