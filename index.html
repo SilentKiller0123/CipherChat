@@ -780,6 +780,15 @@ create policy "Users read only their own chats" on messages for select using (au
         return { ...baseMeta, type: 'game_challenge', gameType: g.gameType || 'math', gameTitle: g.gameTitle || 'Mind Game Duel', gameDesc: g.gameDesc || 'Tap to play!', durationLabel: g.durationLabel || '30s Blitz' };
       } catch {}
     }
+    if (typeof rawText === 'string' && rawText.startsWith('__IMAGE__:')) {
+      try {
+        const img = JSON.parse(rawText.slice('__IMAGE__:'.length));
+        if (img.viewOnce) {
+          return { ...baseMeta, type: 'viewonce', opened: false, caption: img.caption || 'Photo', dataUrl: img.dataUrl || '' };
+        }
+        return { ...baseMeta, type: 'image', caption: img.caption || '', dataUrl: img.dataUrl || '' };
+      } catch {}
+    }
     if (typeof rawText === 'string' && rawText.startsWith('__GAME_RESULT__:')) {
       try {
         const r = JSON.parse(rawText.slice('__GAME_RESULT__:'.length));
@@ -942,6 +951,8 @@ create policy "Users read only their own chats" on messages for select using (au
         for (const row of rows) {
           const isMe = row.sender_id === user.id;
           const peerId = isMe ? row.receiver_id : row.sender_id;
+          const delAt = state.settings?.deletedChats?.[peerId];
+          if (delAt && row.created_at && new Date(row.created_at).getTime() <= new Date(delAt).getTime()) continue;
           const chat = await this.ensureChatForRemoteSender(peerId);
           if (!chat) continue;
           // Skip exact UUID match OR duplicate ciphertext packet already in chat
@@ -949,6 +960,18 @@ create policy "Users read only their own chats" on messages for select using (au
           const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
           const text = await CryptoEngine.decryptText(chat.id, packet);
           const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
+          if (typeof text === 'string' && text.startsWith('__DELETE_MSG__:')) {
+            try {
+              const del = JSON.parse(text.slice('__DELETE_MSG__:'.length));
+              const target = chat.messages.find(x => x.id === del.targetId);
+              if (target && !target.deleted) {
+                target.deleted = true; target.text = ''; target.dataUrl = ''; target.packet = null;
+                addedAny = true;
+              }
+            } catch {}
+            continue;
+          }
+          if (state.settings?.deletedMsgIds?.includes(row.id)) continue;
           if (typeof text === 'string' && text.startsWith('__GAME_SCORE__:')) {
             if (!isMe) {
               try {
@@ -989,6 +1012,18 @@ create policy "Users read only their own chats" on messages for select using (au
             if (!chat || chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
             const text = await CryptoEngine.decryptText(chat.id, packet);
+            if (typeof text === 'string' && text.startsWith('__DELETE_MSG__:')) {
+              try {
+                const del = JSON.parse(text.slice('__DELETE_MSG__:'.length));
+                const target = chat.messages.find(x => x.id === del.targetId);
+                if (target) {
+                  target.deleted = true; target.text = ''; target.dataUrl = ''; target.packet = null;
+                  saveState(); renderMain(); renderSidebar();
+                }
+              } catch {}
+              return;
+            }
+            if (state.settings?.deletedMsgIds?.includes(row.id)) return;
             if (typeof text === 'string' && text.startsWith('__GAME_SCORE__:')) {
               try {
                 const sc = JSON.parse(text.slice('__GAME_SCORE__:'.length));
@@ -2724,14 +2759,27 @@ create policy "Users read only their own chats" on messages for select using (au
       const bubbleWrap = row.querySelector('.relative');
       const icon = row.querySelector('.swipe-reply-icon');
       if (!bubbleWrap) return;
-      let startX = 0, startY = 0, dx = 0, dragging = false, decided = false;
+      let startX = 0, startY = 0, dx = 0, dragging = false, decided = false, pressTimer = null, longPressed = false;
 
-      const onStart = (x, y) => { startX = x; startY = y; dx = 0; dragging = true; decided = false; };
+      const onStart = (x, y) => {
+        startX = x; startY = y; dx = 0; dragging = true; decided = false; longPressed = false;
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => {
+          const m = chat.messages.find(item => item.id === msgId);
+          if (m && !m.deleted) {
+            longPressed = true;
+            dragging = false;
+            if (navigator.vibrate) try { navigator.vibrate(25); } catch {}
+            openMessageActionsModal(chat, msgId);
+          }
+        }, 600);
+      };
       const onMove = (x, y, e) => {
         if (!dragging) return;
         const mx = x - startX;
         const my = y - startY;
         if (!decided) {
+          if (Math.abs(my) > 6 || Math.abs(mx) > 6) clearTimeout(pressTimer);
           if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 6) { dragging = false; return; }
           if (Math.abs(mx) > 6) decided = true;
         }
@@ -2744,7 +2792,8 @@ create policy "Users read only their own chats" on messages for select using (au
         }
       };
       const onEnd = () => {
-        if (!dragging) return;
+        clearTimeout(pressTimer);
+        if (!dragging || longPressed) return;
         dragging = false;
         bubbleWrap.style.transition = 'transform 0.18s ease-out';
         bubbleWrap.style.transform = 'translateX(0px)';
@@ -3156,8 +3205,28 @@ create policy "Users read only their own chats" on messages for select using (au
           else if (a === 'crypto') openInspectCryptoModal(chat, m.id);
           else if (a === 'copy') copyToClipboard(m.text, 'Message copied');
           else if (a === 'edit') { state.editingMsgId = m.id; renderMain(); document.getElementById('composer-input')?.focus(); }
-          else if (a === 'del-me') { chat.messages = chat.messages.filter(x => x.id !== m.id); saveState(); renderMain(); renderSidebar(); }
-          else if (a === 'del-all') { m.deleted = true; m.text = ''; m.packet = null; saveState(); renderMain(); renderSidebar(); }
+          else if (a === 'del-me') {
+            if (!Array.isArray(state.settings.deletedMsgIds)) state.settings.deletedMsgIds = [];
+            if (!state.settings.deletedMsgIds.includes(m.id)) state.settings.deletedMsgIds.push(m.id);
+            chat.messages = chat.messages.filter(x => x.id !== m.id);
+            saveState(); renderMain(); renderSidebar();
+            showToast('Message deleted for you');
+          }
+          else if (a === 'del-all') {
+            const targetId = m.id;
+            m.deleted = true; m.text = ''; m.dataUrl = ''; m.packet = null;
+            saveState(); renderMain(); renderSidebar();
+            if (chat.remoteId) {
+              (async () => {
+                try {
+                  const delStr = '__DELETE_MSG__:' + JSON.stringify({ targetId });
+                  const pkt = await CryptoEngine.encryptText(chat.id, delStr);
+                  await CloudSync.pushEncrypted(chat.remoteId, pkt);
+                } catch {}
+              })();
+            }
+            showToast('Message deleted for everyone', 'ban');
+          }
           else if (a === 'forward') openForwardModal(m);
         });
       });
@@ -3205,6 +3274,10 @@ create policy "Users read only their own chats" on messages for select using (au
     `, (box) => {
       box.querySelector('#dc-cancel').addEventListener('click', closeModal);
       box.querySelector('#dc-confirm').addEventListener('click', () => {
+        if (chat.remoteId) {
+          if (!state.settings.deletedChats) state.settings.deletedChats = {};
+          state.settings.deletedChats[chat.remoteId] = new Date().toISOString();
+        }
         state.chats = state.chats.filter(c => c.id !== chat.id);
         if (state.activeChatId === chat.id) {
           state.activeChatId = state.chats.find(c => !c.archived && !c.locked)?.id || null;
@@ -3558,29 +3631,64 @@ create policy "Users read only their own chats" on messages for select using (au
   /* =========================================================
      13. FILE INPUT HANDLERS (IMAGE, VIEW-ONCE, DOC, BACKUP IMPORT)
      ========================================================= */
-  document.getElementById('file-image-input').addEventListener('change', (e) => {
+  function compressImageToDataUrl(file, maxW = 720, quality = 0.65) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = img.width > maxW ? (maxW / img.width) : 1;
+          const w = Math.round(img.width * scale);
+          const h = Math.round(img.height * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          try { resolve(canvas.toDataURL('image/jpeg', quality)); }
+          catch { resolve(reader.result); }
+        };
+        img.onerror = () => resolve(reader.result);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  document.getElementById('file-image-input').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     const chat = getActiveChat();
-    if (!file || !chat) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (window._pendingViewOnce) {
-        chat.messages.push({
-          id: uid('m'), sender: 'me', senderName: 'You', type: 'viewonce', opened: false,
-          caption: file.name, dataUrl: reader.result, time: nowTime(), status: 'read', starred: false, reactions: {}, packet: null
-        });
-        showToast('View-Once photo sent', 'eye-off');
-      } else {
-        chat.messages.push({
-          id: uid('m'), sender: 'me', senderName: 'You', type: 'image',
-          caption: '', dataUrl: reader.result, time: nowTime(), status: 'read', starred: false, reactions: {}, packet: null
-        });
-        showToast('Photo sent', 'image');
-      }
-      saveState(); renderMain(); renderSidebar();
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !chat) return;
+    showToast('Encrypting & sending photo...', 'image');
+    const dataUrl = await compressImageToDataUrl(file);
+    const isVO = !!window._pendingViewOnce;
+    const msg = isVO
+      ? { id: uid('m'), sender: 'me', senderName: 'You', type: 'viewonce', opened: false, caption: file.name, dataUrl, time: nowTime(), status: 'sent', starred: false, reactions: {}, packet: null }
+      : { id: uid('m'), sender: 'me', senderName: 'You', type: 'image', caption: '', dataUrl, time: nowTime(), status: 'sent', starred: false, reactions: {}, packet: null };
+    chat.messages.push(msg);
+    saveState(); renderMain(); renderSidebar();
+
+    if (chat.remoteId) {
+      await CloudSync.ensureReady();
+      try {
+        const { data: prof } = await CloudSync.client.from('profiles').select('public_key_jwk').eq('id', chat.remoteId).maybeSingle();
+        if (prof?.public_key_jwk?.x) {
+          chat.remotePublicKeyJwk = prof.public_key_jwk;
+          await CryptoEngine.deriveWithRemotePublicKey(chat.id, prof.public_key_jwk);
+        }
+      } catch {}
+      const payloadStr = '__IMAGE__:' + JSON.stringify({ dataUrl, caption: isVO ? file.name : '', viewOnce: isVO });
+      const packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+      msg.packet = packet;
+      const sentRes = await CloudSync.pushEncrypted(chat.remoteId, packet);
+      if (sentRes?.ok && sentRes.id) msg.id = sentRes.id;
+      msg.status = sentRes?.ok ? 'delivered' : 'sent';
+      saveState(); renderMain();
+      showToast(sentRes?.ok ? (isVO ? 'View-Once photo sent!' : 'Photo sent!') : (sentRes?.error || 'Photo upload failed'), sentRes?.ok ? 'check-circle' : 'alert-circle', sentRes?.ok ? 'text-wa-teal' : 'text-rose-500');
+    } else {
+      msg.status = 'delivered';
+      saveState(); renderMain();
+      showToast(isVO ? 'View-Once photo added' : 'Photo added', 'image');
+    }
   });
 
   document.getElementById('file-doc-input').addEventListener('change', (e) => {
