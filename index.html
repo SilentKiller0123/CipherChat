@@ -479,12 +479,51 @@
 
     async init() {
       if (!this.available) return;
+      try {
+        const saved = localStorage.getItem('cipherchat_ecdh_keypair_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          const priv = await crypto.subtle.importKey('jwk', parsed.priv, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey']);
+          const pub = await crypto.subtle.importKey('jwk', parsed.pub, { name: 'ECDH', namedCurve: 'P-256' }, true, []);
+          this.myKeyPair = { privateKey: priv, publicKey: pub };
+          this.myPublicJwk = parsed.pub;
+          return;
+        }
+      } catch {}
       this.myKeyPair = await crypto.subtle.generateKey(
         { name: 'ECDH', namedCurve: 'P-256' },
         true,
         ['deriveKey']
       );
       this.myPublicJwk = await crypto.subtle.exportKey('jwk', this.myKeyPair.publicKey);
+      try {
+        const privJwk = await crypto.subtle.exportKey('jwk', this.myKeyPair.privateKey);
+        localStorage.setItem('cipherchat_ecdh_keypair_v1', JSON.stringify({ pub: this.myPublicJwk, priv: privJwk }));
+      } catch {}
+    },
+
+    async deriveWithRemotePublicKey(contactId, remotePublicJwk) {
+      if (!this.available || !remotePublicJwk || !this.myKeyPair) return this.ensureContactKey(contactId);
+      const remotePub = await crypto.subtle.importKey(
+        'jwk', remotePublicJwk, { name: 'ECDH', namedCurve: 'P-256' }, true, []
+      );
+      const sharedKey = await crypto.subtle.deriveKey(
+        { name: 'ECDH', public: remotePub },
+        this.myKeyPair.privateKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      const sorted = [this.myPublicJwk.x, remotePublicJwk.x].sort().join(':');
+      const fpHex = await this.sha256Hex(sorted);
+      this.contactKeys[contactId] = {
+        keyPair: null,
+        publicJwk: remotePublicJwk,
+        sharedKey,
+        fingerprint: this.formatSafetyNumber(fpHex),
+        shortKey: fpHex.slice(0, 12).toUpperCase()
+      };
+      return this.contactKeys[contactId];
     },
 
     async ensureContactKey(contactId) {
@@ -952,6 +991,22 @@ create policy "Users manage their own profile" on profiles for all using (auth.u
 create policy "Users send their own messages" on messages for insert with check (auth.uid() = sender_id);
 create policy "Users read only their own chats" on messages for select using (auth.uid() = sender_id or auth.uid() = receiver_id);`;
 
+  function buildMessageFromDecrypted(rawText, baseMeta) {
+    if (typeof rawText === 'string' && rawText.startsWith('__GAME_CHALLENGE__:')) {
+      try {
+        const g = JSON.parse(rawText.slice('__GAME_CHALLENGE__:'.length));
+        return { ...baseMeta, type: 'game_challenge', gameType: g.gameType || 'math', gameTitle: g.gameTitle || 'Mind Game Duel', gameDesc: g.gameDesc || 'Tap to play!', durationLabel: g.durationLabel || '30s Blitz' };
+      } catch {}
+    }
+    if (typeof rawText === 'string' && rawText.startsWith('__GAME_RESULT__:')) {
+      try {
+        const r = JSON.parse(rawText.slice('__GAME_RESULT__:'.length));
+        return { ...baseMeta, type: 'game_result', gameType: r.gameType || 'math', gameTitle: r.gameTitle || 'Mind Game Duel', winnerText: r.winnerText || 'Match Finished', meScore: r.meScore || 0, oppScore: r.oppScore || 0, oppName: r.oppName || 'Partner' };
+      } catch {}
+    }
+    return { ...baseMeta, type: 'text', text: rawText };
+  }
+
   const CloudSync = {
     client: null,
     connected: false,
@@ -1009,24 +1064,114 @@ create policy "Users read only their own chats" on messages for select using (au
       }
     },
 
+    async syncMyProfile(usernameOverride = '') {
+      if (!this.connected || !this.client || !CryptoEngine.myPublicJwk) return;
+      try {
+        const { data: { user } } = await this.client.auth.getUser();
+        if (!user) return;
+        const uname = (usernameOverride || state.settings?.account?.username || user.user_metadata?.username || user.email?.split('@')[0] || 'user').toLowerCase();
+        await this.client.from('profiles').upsert({
+          id: user.id,
+          username: uname,
+          public_key_jwk: CryptoEngine.myPublicJwk
+        });
+      } catch {}
+    },
+
+    async lookupUserByUsername(rawUsername) {
+      const ready = await this.ensureReady();
+      if (!ready || !this.client) return null;
+      const clean = rawUsername.trim().replace(/^@+/, '').toLowerCase();
+      try {
+        const { data } = await this.client.from('profiles').select('id, username, public_key_jwk').eq('username', clean).maybeSingle();
+        return data || null;
+      } catch { return null; }
+    },
+
+    async ensureChatForRemoteSender(senderId) {
+      let chat = state.chats.find(c => c.remoteId === senderId);
+      if (chat) {
+        if (chat.remotePublicKeyJwk) await CryptoEngine.deriveWithRemotePublicKey(chat.id, chat.remotePublicKeyJwk);
+        return chat;
+      }
+      if (!this.client) return null;
+      try {
+        const { data: prof } = await this.client.from('profiles').select('id, username, public_key_jwk').eq('id', senderId).maybeSingle();
+        if (!prof) return null;
+        chat = {
+          id: uid('r'),
+          remoteId: prof.id,
+          remotePublicKeyJwk: prof.public_key_jwk,
+          name: '@' + prof.username,
+          phone: '@' + prof.username,
+          initials: prof.username.slice(0, 2).toUpperCase(),
+          color: 'from-emerald-500 to-teal-600',
+          isGroup: false, about: 'Live Supabase contact', lastSeen: 'online', online: true,
+          verified: true, pinned: false, favorite: false, muted: false, archived: false,
+          locked: false, blocked: false, unread: 0, disappearing: 'off', pinnedMessageId: null,
+          messages: []
+        };
+        if (prof.public_key_jwk) await CryptoEngine.deriveWithRemotePublicKey(chat.id, prof.public_key_jwk);
+        state.chats.unshift(chat);
+        return chat;
+      } catch { return null; }
+    },
+
+    async loadInboxHistory() {
+      if (!this.connected || !this.client) return;
+      try {
+        const { data: { user } } = await this.client.auth.getUser();
+        if (!user) return;
+        const { data: rows } = await this.client
+          .from('messages')
+          .select('id, sender_id, receiver_id, iv, ciphertext, created_at')
+          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+          .order('created_at', { ascending: true })
+          .limit(200);
+        if (!Array.isArray(rows) || !rows.length) return;
+        for (const row of rows) {
+          const isMe = row.sender_id === user.id;
+          const peerId = isMe ? row.receiver_id : row.sender_id;
+          const chat = await this.ensureChatForRemoteSender(peerId);
+          if (!chat || chat.messages.some(m => m.id === row.id)) continue;
+          const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
+          const text = await CryptoEngine.decryptText(chat.id, packet);
+          const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
+          chat.messages.push(buildMessageFromDecrypted(text, {
+            id: row.id, sender: isMe ? 'me' : 'them', senderName: isMe ? 'You' : chat.name,
+            time: t, status: 'read', starred: false, reactions: {}, packet
+          }));
+        }
+        saveState(); renderMain(); renderSidebar(); renderNav();
+      } catch {}
+    },
+
     subscribeInbox() {
       if (!this.client) return;
+      if (this.channel) { try { this.channel.unsubscribe(); } catch {} }
       try {
         this.channel = this.client.channel('cipherchat-inbox')
           .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (payload) => {
             const row = payload.new;
             if (!row || !row.ciphertext) return;
-            const targetChat = state.chats.find(c => c.remoteId === row.sender_id);
-            if (!targetChat) return;
+            const { data: { user } } = await this.client.auth.getUser();
+            if (!user) return;
+            if (row.receiver_id !== user.id) return;
+            const chat = await this.ensureChatForRemoteSender(row.sender_id);
+            if (!chat || chat.messages.some(m => m.id === row.id)) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
-            const text = await CryptoEngine.decryptText(targetChat.id, packet);
-            targetChat.messages.push({
-              id: row.id || uid('m'), sender: 'them', senderName: targetChat.name, type: 'text',
-              text, time: nowTime(), status: 'read', starred: false, reactions: {}, packet
+            const text = await CryptoEngine.decryptText(chat.id, packet);
+            const newMsg = buildMessageFromDecrypted(text, {
+              id: row.id || uid('m'), sender: 'them', senderName: chat.name,
+              time: nowTime(), status: 'read', starred: false, reactions: {}, packet
             });
+            chat.messages.push(newMsg);
+            if (state.activeChatId !== chat.id) chat.unread = (chat.unread || 0) + 1;
             saveState(); renderMain(); renderSidebar(); renderNav();
+            showToast(`New encrypted message from ${chat.name}`, 'message-square');
           })
           .subscribe();
+        this.loadInboxHistory();
       } catch {}
     },
 
@@ -2883,10 +3028,17 @@ create policy "Users read only their own chats" on messages for select using (au
     input.value = '';
     saveState(); renderMain(); renderSidebar();
 
-    // Simulate delivery -> read -> encrypted peer reply
-    setTimeout(() => { msg.status = 'delivered'; renderMain(); }, 450);
-    setTimeout(() => { msg.status = 'read'; renderMain(); }, 1050);
-    simulatePeerReply(chat, text);
+    if (chat.remoteId) {
+      const sentOk = await CloudSync.pushEncrypted(chat.remoteId, packet);
+      msg.status = sentOk ? 'delivered' : 'sent';
+      renderMain();
+      if (!sentOk) showToast('Log in with your account to send live messages', 'alert-circle', 'text-amber-500');
+    } else {
+      // Local demo chat: simulate delivery -> read -> encrypted peer reply
+      setTimeout(() => { msg.status = 'delivered'; renderMain(); }, 450);
+      setTimeout(() => { msg.status = 'read'; renderMain(); }, 1050);
+      simulatePeerReply(chat, text);
+    }
   }
 
   function simulatePeerReply(chat, userText) {
@@ -3729,6 +3881,8 @@ create policy "Users read only their own chats" on messages for select using (au
                 acc.gmail = '';
                 state.settings.profileName = disp;
                 saveState(); closeModal(); renderAll();
+                await CloudSync.syncMyProfile(raw);
+                CloudSync.subscribeInbox();
                 showToast(`Welcome back, @${raw}!`, 'cloud');
                 return;
               }
@@ -3890,8 +4044,21 @@ create policy "Users read only their own chats" on messages for select using (au
       pinnedMessageId: null,
       messages: []
     };
-    await CryptoEngine.ensureContactKey(newChat.id);
-    const welcomeText = `You and ${name} are now friends on CipherChat! Messages are end-to-end encrypted.`;
+    const cleanUname = identifier.replace(/^@+/, '').toLowerCase();
+    const remoteProfile = await CloudSync.lookupUserByUsername(cleanUname);
+    if (remoteProfile && remoteProfile.id) {
+      newChat.remoteId = remoteProfile.id;
+      newChat.remotePublicKeyJwk = remoteProfile.public_key_jwk;
+      newChat.name = '@' + remoteProfile.username;
+      newChat.phone = '@' + remoteProfile.username;
+      newChat.about = 'Live Supabase E2EE contact';
+      await CryptoEngine.deriveWithRemotePublicKey(newChat.id, remoteProfile.public_key_jwk);
+    } else {
+      await CryptoEngine.ensureContactKey(newChat.id);
+    }
+    const welcomeText = remoteProfile
+      ? `Connected live with @${remoteProfile.username}! Every message is encrypted end-to-end.`
+      : `Added ${name} locally. Ask them to sign up with @${cleanUname} to chat live!`;
     const packet = await CryptoEngine.encryptText(newChat.id, welcomeText);
     newChat.messages.push({
       id: uid('m'), sender: 'them', senderName: name, type: 'text',
@@ -4089,15 +4256,22 @@ create policy "Users read only their own chats" on messages for select using (au
     `, (box) => {
       box.querySelector('#gp-close').addEventListener('click', closeModal);
       box.querySelectorAll('[data-send-game]').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           const gKey = btn.dataset.sendGame;
           const info = MIND_GAMES[gKey];
+          const payloadStr = '__GAME_CHALLENGE__:' + JSON.stringify({ gameType: gKey, gameTitle: info.title, gameDesc: info.desc, durationLabel: info.label });
+          let packet = null;
+          if (chat.remoteId) {
+            packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+            await CloudSync.pushEncrypted(chat.remoteId, packet);
+          }
           chat.messages.push({
             id: uid('m'), sender: 'me', senderName: 'You', type: 'game_challenge',
             gameType: gKey, gameTitle: info.title, gameDesc: info.desc, durationLabel: info.label,
-            time: nowTime(), status: 'read', starred: false, reactions: {}, packet: null
+            time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
           });
           saveState(); closeModal(); renderMain(); renderSidebar();
+          if (chat.remoteId) showToast('Game challenge synced live to ' + chat.name + '!', 'gamepad-2');
           startMindGame(gKey);
         });
       });
@@ -4362,19 +4536,25 @@ create policy "Users read only their own chats" on messages for select using (au
     document.getElementById('gm-winner-modal').classList.add('hidden');
     startMindGame(gm.type);
   });
-  document.getElementById('gm-share-result-btn').addEventListener('click', () => {
+  document.getElementById('gm-share-result-btn').addEventListener('click', async () => {
     const chat = state.chats.find(c => c.id === gm.chatId);
     const info = MIND_GAMES[gm.type] || MIND_GAMES.math;
     if (chat) {
       const winnerText = gm.meScore > gm.oppScore ? 'You Won!' : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won`);
+      const payloadStr = '__GAME_RESULT__:' + JSON.stringify({ gameType: gm.type, gameTitle: info.title, winnerText, meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name });
+      let packet = null;
+      if (chat.remoteId) {
+        packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+        await CloudSync.pushEncrypted(chat.remoteId, packet);
+      }
       chat.messages.push({
         id: uid('m'), sender: 'me', senderName: 'You', type: 'game_result',
         gameType: gm.type, gameTitle: info.title, winnerText,
         meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name,
-        time: nowTime(), status: 'read', starred: false, reactions: {}, packet: null
+        time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
       });
       saveState(); renderMain(); renderSidebar();
-      showToast('Score card posted to chat!', 'trophy', 'text-amber-400');
+      showToast(chat.remoteId ? 'Score card synced live to chat!' : 'Score card posted to chat!', 'trophy', 'text-amber-400');
     }
     document.getElementById('gm-winner-modal').classList.add('hidden');
     document.getElementById('game-overlay').classList.add('hidden');
