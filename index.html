@@ -665,7 +665,7 @@
 
   const createInitialState = () => ({
     activeTab: 'chats', // chats | status | channels | calls | starred | settings
-    activeChatId: 'c1',
+    activeChatId: null,
     chatFilter: 'all', // all | unread | favorites | groups
     searchQuery: '',
     inChatSearch: '',
@@ -685,11 +685,11 @@
       profileAbout: 'End-to-end encrypted via CipherChat',
       account: {
         loggedIn: false,
-        method: 'guest', // guest | username | gmail
+        method: 'guest',
         username: '',
         gmail: '',
         inviteCode: 'CC-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
-        isPublic: false, // false = Private (default), true = Publicly Discoverable
+        isPublic: false,
         addedHandles: [],
         registeredAccounts: {}
       },
@@ -697,235 +697,18 @@
       lastSeen: 'Everyone',
       profilePhotoPrivacy: 'Contacts',
       securityNotifications: true,
-      defaultDisappearing: 'off', // off | 24h | 7d | 90d
-      pinHash: null, // SHA-256 of 4-digit PIN (default unset until user enables)
+      defaultDisappearing: 'off',
+      pinHash: null,
       pinEnabled: false,
       appLocked: false,
       autoLockMins: 5,
       twoStepEnabled: false,
       linkedDevices: [
-        { id: 'd1', name: 'Chrome • Linux Desktop', location: 'Current Session', active: 'Active now', current: true },
-        { id: 'd2', name: 'CipherChat Mobile App', location: 'Android 15', active: 'Last active 12 min ago', current: false }
+        { id: 'd1', name: 'Current Browser', location: 'Active session', active: 'Active now', current: true }
       ]
     },
-    chats: [
-      {
-        id: 'c1',
-        name: 'Aarav Mehta',
-        phone: '+91 98201 44120',
-        initials: 'AM',
-        color: 'from-emerald-500 to-cyan-600',
-        isGroup: false,
-        about: 'Building secure systems 🔐',
-        lastSeen: 'online',
-        online: true,
-        verified: true,
-        pinned: true,
-        favorite: true,
-        muted: false,
-        archived: false,
-        locked: false,
-        blocked: false,
-        unread: 0,
-        disappearing: '7d',
-        pinnedMessageId: 'm1_3',
-        messages: [
-          {
-            id: 'm1_1', sender: 'them', senderName: 'Aarav Mehta', type: 'text',
-            text: 'Hey! Did you test the new ECDH P-256 key exchange on CipherChat?',
-            time: '10:12 AM', status: 'read', starred: false, reactions: { '🔥': 1 }, packet: null
-          },
-          {
-            id: 'm1_2', sender: 'me', senderName: 'You', type: 'text',
-            text: 'Yes! Every message in this chat is encrypted with AES-256-GCM right inside the browser before rendering.',
-            time: '10:14 AM', status: 'read', starred: true, reactions: { '❤️': 1 }, packet: null
-          },
-          {
-            id: 'm1_3', sender: 'them', senderName: 'Aarav Mehta', type: 'text',
-            text: 'Awesome. Click the lock icon on the header anytime to verify our 60-digit Safety Number!',
-            time: '10:15 AM', status: 'read', starred: false, reactions: {}, packet: null
-          },
-          {
-            id: 'm1_4', sender: 'them', senderName: 'Aarav Mehta', type: 'voice',
-            duration: '0:14', waveform: [25, 65, 40, 80, 95, 50, 35, 70, 88, 60, 45, 75, 55, 30, 62, 85, 40, 28, 52, 68],
-            time: '10:16 AM', status: 'read', starred: false, reactions: {}, packet: null
-          }
-        ]
-      },
-      {
-        id: 'c2',
-        name: 'Project Alpha 🛡️',
-        phone: '4 participants',
-        initials: 'PA',
-        color: 'from-violet-500 to-indigo-600',
-        isGroup: true,
-        about: 'Zero-knowledge architecture squad',
-        members: ['You (Admin)', 'Aarav Mehta', 'Priya Sharma', 'Rohan Verma'],
-        lastSeen: 'Aarav, Priya, Rohan, You',
-        online: false,
-        verified: true,
-        pinned: true,
-        favorite: false,
-        muted: false,
-        archived: false,
-        locked: false,
-        blocked: false,
-        unread: 2,
-        disappearing: 'off',
-        pinnedMessageId: null,
-        messages: [
-          {
-            id: 'm2_1', sender: 'them', senderName: 'Priya Sharma', type: 'text',
-            text: 'Morning team! Should we enable 24-hour disappearing messages for this group by default?',
-            time: '09:40 AM', status: 'read', starred: false, reactions: { '👍': 2 }, packet: null
-          },
-          {
-            id: 'm2_2', sender: 'them', senderName: 'Rohan Verma', type: 'poll',
-            question: 'Default disappearing timer?',
-            options: [
-              { id: 'o1', text: '24 hours', votes: 1 },
-              { id: 'o2', text: '7 days', votes: 3 },
-              { id: 'o3', text: '90 days', votes: 0 }
-            ],
-            myVote: null,
-            time: '09:42 AM', status: 'read', starred: false, reactions: {}, packet: null
-          },
-          {
-            id: 'm2_3', sender: 'them', senderName: 'Aarav Mehta', type: 'doc',
-            fileName: 'Security_Audit_v2.pdf', fileSize: '1.8 MB', fileExt: 'PDF',
-            time: '09:50 AM', status: 'read', starred: false, reactions: {}, packet: null
-          }
-        ]
-      },
-      {
-        id: 'c3',
-        name: 'Priya Sharma',
-        phone: '+91 98110 72930',
-        initials: 'PS',
-        color: 'from-rose-500 to-orange-500',
-        isGroup: false,
-        about: 'Privacy by design ✨',
-        lastSeen: 'last seen today at 1:48 PM',
-        online: false,
-        verified: false,
-        pinned: false,
-        favorite: true,
-        muted: false,
-        archived: false,
-        locked: false,
-        blocked: false,
-        unread: 1,
-        disappearing: '24h',
-        pinnedMessageId: null,
-        messages: [
-          {
-            id: 'm3_1', sender: 'them', senderName: 'Priya Sharma', type: 'text',
-            text: 'Sent you a View-Once preview of the new UI mockup below 👇',
-            time: '1:45 PM', status: 'read', starred: false, reactions: {}, packet: null
-          },
-          {
-            id: 'm3_2', sender: 'them', senderName: 'Priya Sharma', type: 'viewonce',
-            opened: false, caption: 'Dashboard Dark Mode v3',
-            time: '1:46 PM', status: 'read', starred: false, reactions: {}, packet: null
-          }
-        ]
-      },
-      {
-        id: 'c4',
-        name: 'Rohan Verma',
-        phone: '+91 97654 11892',
-        initials: 'RV',
-        color: 'from-amber-500 to-yellow-600',
-        isGroup: false,
-        about: 'Coffee & cryptography',
-        lastSeen: 'online',
-        online: true,
-        verified: true,
-        pinned: false,
-        favorite: false,
-        muted: true,
-        archived: false,
-        locked: false,
-        blocked: false,
-        unread: 0,
-        disappearing: 'off',
-        pinnedMessageId: null,
-        messages: [
-          {
-            id: 'm4_1', sender: 'me', senderName: 'You', type: 'location',
-            locTitle: 'Connaught Place, New Delhi', coords: '28.6315° N, 77.2167° E',
-            time: 'Yesterday', status: 'read', starred: false, reactions: {}, packet: null
-          },
-          {
-            id: 'm4_2', sender: 'them', senderName: 'Rohan Verma', type: 'text',
-            text: 'Got the pin! See you there at 5 PM.',
-            time: 'Yesterday', status: 'read', starred: false, reactions: { '✅': 1 }, packet: null
-          }
-        ]
-      },
-      {
-        id: 'c5',
-        name: 'Private Vault Notes',
-        phone: 'Locked chat',
-        initials: 'PV',
-        color: 'from-slate-600 to-slate-800',
-        isGroup: false,
-        about: 'Personal encrypted scratchpad',
-        lastSeen: 'private',
-        online: false,
-        verified: true,
-        pinned: false,
-        favorite: false,
-        muted: false,
-        archived: false,
-        locked: true,
-        blocked: false,
-        unread: 0,
-        disappearing: 'off',
-        pinnedMessageId: null,
-        messages: [
-          {
-            id: 'm5_1', sender: 'me', senderName: 'You', type: 'text',
-            text: 'Remember to export an encrypted PBKDF2 JSON backup every Friday.',
-            time: 'Mon', status: 'read', starred: true, reactions: {}, packet: null
-          }
-        ]
-      },
-      {
-        id: 'c6',
-        name: 'Old Event Planning',
-        phone: '3 participants',
-        initials: 'OE',
-        color: 'from-teal-600 to-green-700',
-        isGroup: true,
-        about: 'Archived meetup chat',
-        members: ['You', 'Aarav Mehta', 'Rohan Verma'],
-        lastSeen: 'Archived',
-        online: false,
-        verified: true,
-        pinned: false,
-        favorite: false,
-        muted: true,
-        archived: true,
-        locked: false,
-        blocked: false,
-        unread: 0,
-        disappearing: 'off',
-        pinnedMessageId: null,
-        messages: [
-          {
-            id: 'm6_1', sender: 'them', senderName: 'Aarav Mehta', type: 'text',
-            text: 'Great meetup everyone! Archiving this thread now.',
-            time: 'Last week', status: 'read', starred: false, reactions: {}, packet: null
-          }
-        ]
-      }
-    ],
-    statuses: [
-      { id: 's1', owner: 'Aarav Mehta', initials: 'AM', color: 'from-emerald-500 to-cyan-600', bg: 'linear-gradient(135deg,#005c4b,#0b3d4a)', text: 'Just rotated my ECDH P-256 keys 🔐 Stay safe out there!', time: '18 min ago', views: 14, seen: false },
-      { id: 's2', owner: 'Priya Sharma', initials: 'PS', color: 'from-rose-500 to-orange-500', bg: 'linear-gradient(135deg,#7f1d1d,#c2410c)', text: 'Privacy isn’t about having something to hide — it’s about owning your conversations.', time: '1 hr ago', views: 29, seen: false },
-      { id: 's3', owner: 'Rohan Verma', initials: 'RV', color: 'from-amber-500 to-yellow-600', bg: 'linear-gradient(135deg,#312e81,#1e3a8a)', text: 'Weekend hackathon kicks off at 9 AM! 🚀', time: '3 hrs ago', views: 9, seen: true }
-    ],
+    chats: [],
+    statuses: [],
     channels: [
       {
         id: 'ch1', name: 'CipherChat Security', verified: true, followers: '2.4M followers', following: true,
@@ -950,11 +733,7 @@
         ]
       }
     ],
-    calls: [
-      { id: 'cl1', chatId: 'c1', name: 'Aarav Mehta', initials: 'AM', color: 'from-emerald-500 to-cyan-600', type: 'video', dir: 'incoming', time: 'Today, 11:20 AM', duration: '12:41' },
-      { id: 'cl2', chatId: 'c3', name: 'Priya Sharma', initials: 'PS', color: 'from-rose-500 to-orange-500', type: 'voice', dir: 'missed', time: 'Today, 9:05 AM', duration: 'Missed' },
-      { id: 'cl3', chatId: 'c4', name: 'Rohan Verma', initials: 'RV', color: 'from-amber-500 to-yellow-600', type: 'voice', dir: 'outgoing', time: 'Yesterday, 6:44 PM', duration: '04:18' }
-    ]
+    calls: []
   });
 
   let state = createInitialState();
@@ -1381,7 +1160,11 @@ create policy "Users read only their own chats" on messages for select using (au
       const saved = JSON.parse(raw);
       if (typeof saved.darkMode === 'boolean') state.darkMode = saved.darkMode;
       if (saved.settings) state.settings = { ...state.settings, ...saved.settings };
-      if (Array.isArray(saved.chats) && saved.chats.length) state.chats = saved.chats;
+      if (Array.isArray(saved.chats)) {
+        const fakeIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+        state.chats = saved.chats.filter(c => !fakeIds.has(c.id));
+        if (state.chats.length && !state.activeChatId) state.activeChatId = state.chats[0].id;
+      }
       if (Array.isArray(saved.statuses)) state.statuses = saved.statuses;
       if (Array.isArray(saved.channels)) state.channels = saved.channels;
       if (Array.isArray(saved.calls)) state.calls = saved.calls;
@@ -1835,8 +1618,17 @@ create policy "Users read only their own chats" on messages for select using (au
         ` : ''}
 
         ${visible.length === 0 ? `
-          <div class="p-8 text-center text-sm text-gray-500 dark:text-wa-darkMuted">
-            No chats match your filter.
+          <div class="p-8 text-center space-y-3">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-wa-teal/15 text-wa-teal flex items-center justify-center">
+              <i data-lucide="user-plus" class="w-7 h-7"></i>
+            </div>
+            <div>
+              <p class="font-semibold text-sm">${state.searchQuery ? 'No matching chats' : 'No chats yet'}</p>
+              <p class="text-xs text-gray-500 dark:text-wa-darkMuted mt-0.5">${state.searchQuery ? 'Try another search term.' : 'Add a real friend using their @username to start chatting.'}</p>
+            </div>
+            <button id="empty-sb-add-friend" class="px-4 py-2 rounded-full bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-xs font-bold inline-flex items-center gap-1.5 shadow transition">
+              <i data-lucide="plus" class="w-4 h-4"></i> Add Chat Partner
+            </button>
           </div>
         ` : visible.map(chat => {
           const active = chat.id === state.activeChatId;
@@ -1929,6 +1721,8 @@ create policy "Users read only their own chats" on messages for select using (au
       showToast('Synced latest messages!', 'refresh-cw');
     });
     document.getElementById('btn-add-friend').addEventListener('click', openFriendsModal);
+    const emptyAddBtn = document.getElementById('empty-sb-add-friend');
+    if (emptyAddBtn) emptyAddBtn.addEventListener('click', openFriendsModal);
     const bSign = document.getElementById('banner-signin-btn');
     if (bSign) bSign.addEventListener('click', () => openAuthModal('username'));
     const bFriends = document.getElementById('banner-friends-btn');
@@ -2390,11 +2184,16 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
           <h2 class="text-2xl font-bold mb-2">CipherChat Web</h2>
           <p class="text-sm text-gray-500 dark:text-wa-darkMuted max-w-sm mb-4">Select a chat to start messaging with real browser-side ECDH P-256 + AES-256-GCM end-to-end encryption.</p>
+          <button id="empty-main-add-friend" class="mb-4 px-5 py-2.5 rounded-full bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-sm font-bold inline-flex items-center gap-2 shadow-lg transition">
+            <i data-lucide="user-plus" class="w-4 h-4"></i> Add Chat Partner
+          </button>
           <div class="flex items-center gap-1.5 text-xs text-gray-400">
-            <i data-lucide="lock" class="w-3.5 h-3.5 text-wa-teal"></i> End-to-end encrypted local preview
+            <i data-lucide="lock" class="w-3.5 h-3.5 text-wa-teal"></i> End-to-end encrypted with AES-256-GCM
           </div>
         </div>
       `;
+      const emAdd = document.getElementById('empty-main-add-friend');
+      if (emAdd) emAdd.addEventListener('click', openFriendsModal);
       if (window.lucide) lucide.createIcons({ nodes: [main] });
       return;
     }
@@ -3868,12 +3667,7 @@ create policy "Users read only their own chats" on messages for select using (au
   });
   document.getElementById('my-avatar-rail').addEventListener('click', () => setActiveTab('settings'));
 
-  const COMMUNITY_DIRECTORY = [
-    { name: 'Neha Verma', handle: '@neha_dev', email: 'neha.verma@gmail.com', color: 'from-pink-500 to-rose-600', about: 'Web designer & privacy fan' },
-    { name: 'Kabir Sen', handle: '@kabir_sec', email: 'kabir.sen@gmail.com', color: 'from-sky-500 to-indigo-600', about: 'Learning cryptography' },
-    { name: 'Ananya Roy', handle: '@ananya_roy', email: 'ananya.roy@gmail.com', color: 'from-emerald-500 to-teal-600', about: 'Always up for encrypted chat' },
-    { name: 'Vikram Singh', handle: '@vikram_s', email: 'vikram.s@gmail.com', color: 'from-amber-500 to-orange-600', about: 'Open-source builder' }
-  ];
+  const COMMUNITY_DIRECTORY = [];
 
   function getMyInitials() {
     const n = (state.settings.profileName || 'ME').trim();
