@@ -563,6 +563,7 @@
         username: '',
         gmail: '',
         inviteCode: 'CC-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
+        isPublic: false, // false = Private (default), true = Publicly Discoverable
         addedHandles: []
       },
       readReceipts: true,
@@ -1854,6 +1855,15 @@ create policy "Users read only their own chats" on messages for select using (au
           <div class="rounded-2xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-wa-darkBorder divide-y divide-gray-200 dark:divide-wa-darkBorder/70">
             <div class="p-3 flex items-center justify-between gap-2">
               <div>
+                <p class="text-sm font-medium">Public Profile Listing</p>
+                <p class="text-[11px] text-gray-500 dark:text-wa-darkMuted">${(s.account && s.account.isPublic) ? 'ON — Visible in public directory' : 'OFF — Private (exact handle/Gmail only)'}</p>
+              </div>
+              <button id="toggle-public-profile-btn" class="w-10 h-5 rounded-full transition relative ${(s.account && s.account.isPublic) ? 'bg-wa-teal' : 'bg-gray-400/50'}">
+                <span class="absolute top-0.5 ${(s.account && s.account.isPublic) ? 'right-0.5' : 'left-0.5'} w-4 h-4 rounded-full bg-white shadow transition"></span>
+              </button>
+            </div>
+            <div class="p-3 flex items-center justify-between gap-2">
+              <div>
                 <p class="text-sm font-medium">Read Receipts</p>
                 <p class="text-[11px] text-gray-500 dark:text-wa-darkMuted">Show blue ticks when you read messages</p>
               </div>
@@ -1954,6 +1964,12 @@ create policy "Users read only their own chats" on messages for select using (au
     });
     document.getElementById('toggle-secnotif-btn').addEventListener('click', () => {
       state.settings.securityNotifications = !state.settings.securityNotifications; saveState(); renderSidebar();
+    });
+    document.getElementById('toggle-public-profile-btn').addEventListener('click', () => {
+      const acc = ensureAccountObj();
+      acc.isPublic = !acc.isPublic;
+      saveState(); renderSidebar();
+      showToast(acc.isPublic ? 'Profile set to Public (ON)' : 'Profile set to Private (OFF)', acc.isPublic ? 'globe' : 'lock');
     });
     document.getElementById('toggle-receipts-btn').addEventListener('click', () => {
       state.settings.readReceipts = !state.settings.readReceipts; saveState(); renderMain(); renderSidebar();
@@ -3342,6 +3358,7 @@ create policy "Users read only their own chats" on messages for select using (au
       state.settings.account = {
         loggedIn: false, method: 'guest', username: '', gmail: '',
         inviteCode: 'CC-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
+        isPublic: false, // false = Private (default), true = Publicly Discoverable
         addedHandles: []
       };
     }
@@ -3556,19 +3573,45 @@ create policy "Users read only their own chats" on messages for select using (au
           <p id="fr-err" class="text-xs text-rose-500 min-h-[14px]"></p>
         </div>
 
-        <!-- Quick Suggested Friends -->
+        <!-- Your Visibility Toggle (ON = Public, OFF = Private) -->
+        <div class="p-3 rounded-xl bg-gray-50 dark:bg-wa-darkPanel border border-gray-200 dark:border-wa-darkBorder flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold flex items-center gap-1.5">
+              <i data-lucide="${acc.isPublic ? 'globe' : 'lock'}" class="w-3.5 h-3.5 text-wa-teal"></i>
+              Publicly Listed: <span class="${acc.isPublic ? 'text-wa-teal' : 'text-gray-400'}">${acc.isPublic ? 'ON' : 'OFF (Private)'}</span>
+            </p>
+            <p class="text-[10.5px] text-gray-500 dark:text-wa-darkMuted">${acc.isPublic ? 'Anyone can see & add your handle below.' : 'Hidden — only exact @username/Gmail can add you.'}</p>
+          </div>
+          <button id="fr-toggle-public" class="w-10 h-5 rounded-full transition relative shrink-0 ${acc.isPublic ? 'bg-wa-teal' : 'bg-gray-400/50'}">
+            <span class="absolute top-0.5 ${acc.isPublic ? 'right-0.5' : 'left-0.5'} w-4 h-4 rounded-full bg-white shadow transition"></span>
+          </button>
+        </div>
+
+        <!-- Public Directory (Only opted-in accounts) -->
         <div>
-          <p class="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-2">Discover People</p>
-          <div class="space-y-1.5 max-h-52 overflow-y-auto custom-scroll">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-2">Public Profiles (Opt-in Only)</p>
+          <div class="space-y-1.5 max-h-40 overflow-y-auto custom-scroll">
+            ${acc.isPublic ? `
+              <div class="p-2 rounded-xl bg-wa-teal/10 border border-wa-teal/25 flex items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                  <div class="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0">${esc(getMyInitials())}</div>
+                  <div class="min-w-0">
+                    <p class="font-semibold truncate">${esc(state.settings.profileName)} (You)</p>
+                    <p class="text-[10px] text-wa-teal truncate">${esc(myHandle)}</p>
+                  </div>
+                </div>
+                <span class="text-[10px] font-bold text-wa-teal shrink-0">PUBLIC</span>
+              </div>
+            ` : ''}
             ${COMMUNITY_DIRECTORY.map((u, idx) => {
               const already = state.chats.some(c => c.name.toLowerCase() === u.name.toLowerCase());
               return `
                 <div class="p-2 rounded-xl bg-gray-50 dark:bg-wa-darkPanel flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-9 h-9 rounded-full bg-gradient-to-br ${u.color} text-white text-xs font-bold flex items-center justify-center shrink-0">${esc(u.name.split(' ').map(w => w[0]).join('').slice(0, 2))}</div>
+                    <div class="w-8 h-8 rounded-full bg-gradient-to-br ${u.color} text-white text-[10px] font-bold flex items-center justify-center shrink-0">${esc(u.name.split(' ').map(w => w[0]).join('').slice(0, 2))}</div>
                     <div class="min-w-0">
                       <p class="text-xs font-semibold truncate">${esc(u.name)}</p>
-                      <p class="text-[10.5px] text-gray-500 dark:text-wa-darkMuted truncate">${esc(u.handle)} • ${esc(u.email)}</p>
+                      <p class="text-[10px] text-gray-500 dark:text-wa-darkMuted truncate">${esc(u.handle)}</p>
                     </div>
                   </div>
                   <button data-dir-add="${idx}" class="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 transition ${
@@ -3584,6 +3627,19 @@ create policy "Users read only their own chats" on messages for select using (au
       box.querySelector('#fr-close').addEventListener('click', closeModal);
       const si = box.querySelector('#fr-signin-btn');
       if (si) si.addEventListener('click', () => openAuthModal('username'));
+      box.querySelector('#fr-toggle-public').addEventListener('click', () => {
+        acc.isPublic = !acc.isPublic;
+        saveState();
+        renderSidebar();
+        openFriendsModal();
+        showToast(acc.isPublic ? 'You are now Publicly Listed (ON)' : 'You are now Private (OFF)', acc.isPublic ? 'globe' : 'lock');
+      });
+      box.querySelectorAll('[data-dir-add]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const u = COMMUNITY_DIRECTORY[Number(btn.dataset.dirAdd)];
+          addFriendAndOpenChat({ name: u.name, identifier: u.handle, color: u.color, about: u.about });
+        });
+      });
       box.querySelector('#fr-copy-btn').addEventListener('click', () => {
         copyToClipboard(`Add me on CipherChat: ${myHandle} (Invite: ${acc.inviteCode})`, 'Invite copied!');
       });
@@ -3602,12 +3658,7 @@ create policy "Users read only their own chats" on messages for select using (au
           : val.replace(/^@+/, '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
         addFriendAndOpenChat({ name: displayName, identifier });
       });
-      box.querySelectorAll('[data-dir-add]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const u = COMMUNITY_DIRECTORY[Number(btn.dataset.dirAdd)];
-          addFriendAndOpenChat({ name: u.name, identifier: u.handle, color: u.color, about: u.about });
-        });
-      });
+
     });
   }
 
