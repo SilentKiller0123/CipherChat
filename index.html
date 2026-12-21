@@ -3603,7 +3603,10 @@ create policy "Users read only their own chats" on messages for select using (au
                 </div>
               ` : ''}
               <div>
-                <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Password</label>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted">Password</label>
+                  ${userMode === 'login' ? `<button id="auth-forgot-btn" type="button" class="text-[11px] font-semibold text-wa-teal hover:underline">Forgot password?</button>` : ''}
+                </div>
                 <input id="auth-password" type="password" placeholder="${userMode === 'signup' ? 'At least 6 characters' : 'Enter your password'}" autocomplete="${userMode === 'signup' ? 'new-password' : 'current-password'}" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
               </div>
               ${userMode === 'signup' ? `
@@ -3651,6 +3654,8 @@ create policy "Users read only their own chats" on messages for select using (au
         const ml = box.querySelector('#auth-mode-login');
         if (ms) ms.addEventListener('click', () => { userMode = 'signup'; render(); });
         if (ml) ml.addEventListener('click', () => { userMode = 'login'; render(); });
+        const fgBtn = box.querySelector('#auth-forgot-btn');
+        if (fgBtn) fgBtn.addEventListener('click', openForgotPasswordModal);
 
         const err = box.querySelector('#auth-err');
         const subUser = box.querySelector('#auth-submit-user');
@@ -3787,6 +3792,70 @@ create policy "Users read only their own chats" on messages for select using (au
       });
     };
     render();
+  }
+
+  function openForgotPasswordModal() {
+    openModal(`
+      <div class="p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="font-bold text-lg flex items-center gap-2 text-wa-teal"><i data-lucide="key-round" class="w-5 h-5"></i> Reset Password</h3>
+            <p class="text-xs text-gray-500 dark:text-wa-darkMuted">Recover access using your registered Gmail/email.</p>
+          </div>
+          <button id="fp-close" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-wa-darkPanel flex items-center justify-center">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="space-y-2.5">
+          <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block">Registered Email / Gmail Address</label>
+          <input id="fp-email" type="email" placeholder="yourname@gmail.com" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
+          <p class="text-[11px] text-gray-500 dark:text-wa-darkMuted leading-relaxed">
+            <strong>Note:</strong> Password reset links require a real email address (like Gmail). Username-only accounts have no inbox to receive reset links—create a new username if locked out.
+          </p>
+        </div>
+
+        <p id="fp-msg" class="text-xs text-center min-h-[16px]"></p>
+
+        <div class="flex gap-2">
+          <button id="fp-back" class="flex-1 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-xs font-semibold">Back to Login</button>
+          <button id="fp-send" class="flex-1 py-2.5 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-xs font-bold transition">Send Reset Link</button>
+        </div>
+      </div>
+    `, (box) => {
+      box.querySelector('#fp-close').addEventListener('click', closeModal);
+      box.querySelector('#fp-back').addEventListener('click', () => openAuthModal('username'));
+      box.querySelector('#fp-send').addEventListener('click', async () => {
+        const email = box.querySelector('#fp-email').value.trim().toLowerCase();
+        const msg = box.querySelector('#fp-msg');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          msg.className = 'text-xs text-center text-rose-500 min-h-[16px]';
+          msg.textContent = 'Enter a valid email address.';
+          return;
+        }
+        const ready = await CloudSync.ensureReady();
+        if (!ready || !CloudSync.client) {
+          msg.className = 'text-xs text-center text-amber-500 min-h-[16px]';
+          msg.textContent = 'Cloud server is offline right now.';
+          return;
+        }
+        try {
+          const { error } = await CloudSync.client.auth.resetPasswordForEmail(email, {
+            redirectTo: window.location.origin
+          });
+          if (error) {
+            msg.className = 'text-xs text-center text-rose-500 min-h-[16px]';
+            msg.textContent = error.message;
+          } else {
+            msg.className = 'text-xs text-center text-emerald-400 font-semibold min-h-[16px]';
+            msg.textContent = 'Reset link sent! Check your inbox and spam folder.';
+          }
+        } catch (e) {
+          msg.className = 'text-xs text-center text-rose-500 min-h-[16px]';
+          msg.textContent = 'Could not send reset link right now.';
+        }
+      });
+    });
   }
 
   async function addFriendAndOpenChat({ name, identifier, color = 'from-cyan-500 to-teal-600', about = 'Connected via CipherChat' }) {
