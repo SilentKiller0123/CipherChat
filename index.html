@@ -1056,6 +1056,7 @@ create policy "Users read only their own chats" on messages for select using (au
         const cleanUrl = this.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
         this.client = mod.createClient(cleanUrl, this.anonKey.trim());
         this.connected = true;
+        await this.syncMyProfile();
         this.subscribeInbox();
         return true;
       } catch (e) {
@@ -1173,6 +1174,10 @@ create policy "Users read only their own chats" on messages for select using (au
           })
           .subscribe();
         this.loadInboxHistory();
+        if (this.pollTimer) clearInterval(this.pollTimer);
+        this.pollTimer = setInterval(() => {
+          if (this.connected && this.client) this.loadInboxHistory();
+        }, 4000);
       } catch {}
     },
 
@@ -1221,18 +1226,19 @@ create policy "Users read only their own chats" on messages for select using (au
     },
 
     async pushEncrypted(receiverId, packet) {
-      if (!this.connected || !this.client || !receiverId) return false;
+      if (!this.connected || !this.client || !receiverId) return { ok: false, error: 'Not connected to Supabase' };
       try {
         const { data: { user } } = await this.client.auth.getUser();
-        if (!user) return false;
-        await this.client.from('messages').insert({
+        if (!user) return { ok: false, error: 'Please log in with your account first' };
+        const { error } = await this.client.from('messages').insert({
           sender_id: user.id,
           receiver_id: receiverId,
           iv: packet.iv,
           ciphertext: packet.ct
         });
-        return true;
-      } catch { return false; }
+        if (error) return { ok: false, error: error.message };
+        return { ok: true };
+      } catch (e) { return { ok: false, error: e?.message || 'Send failed' }; }
     }
   };
 
@@ -1688,6 +1694,9 @@ create policy "Users read only their own chats" on messages for select using (au
           <h1 class="text-xl font-bold tracking-tight">${headerTitle}</h1>
         </div>
         <div class="flex items-center gap-1">
+          <button id="btn-sync-now" title="Refresh live messages" class="w-9 h-9 rounded-full hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center justify-center text-gray-600 dark:text-wa-darkMuted transition">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          </button>
           <button id="btn-add-friend" title="Add Friends / Sign In" class="w-9 h-9 rounded-full hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center justify-center text-wa-teal transition">
             <i data-lucide="user-plus" class="w-5 h-5"></i>
           </button>
@@ -1855,6 +1864,13 @@ create policy "Users read only their own chats" on messages for select using (au
       }
     });
 
+    const syncBtn = document.getElementById('btn-sync-now');
+    if (syncBtn) syncBtn.addEventListener('click', async () => {
+      await CloudSync.ensureReady();
+      await CloudSync.syncMyProfile();
+      await CloudSync.loadInboxHistory();
+      showToast('Synced latest messages!', 'refresh-cw');
+    });
     document.getElementById('btn-add-friend').addEventListener('click', openFriendsModal);
     const bSign = document.getElementById('banner-signin-btn');
     if (bSign) bSign.addEventListener('click', () => openAuthModal('username'));
@@ -3037,10 +3053,10 @@ create policy "Users read only their own chats" on messages for select using (au
     saveState(); renderMain(); renderSidebar();
 
     if (chat.remoteId) {
-      const sentOk = await CloudSync.pushEncrypted(chat.remoteId, packet);
-      msg.status = sentOk ? 'delivered' : 'sent';
+      const sentRes = await CloudSync.pushEncrypted(chat.remoteId, packet);
+      msg.status = sentRes?.ok ? 'delivered' : 'sent';
       renderMain();
-      if (!sentOk) showToast('Log in with your account to send live messages', 'alert-circle', 'text-amber-500');
+      if (!sentRes?.ok) showToast(sentRes?.error || 'Could not send message', 'alert-circle', 'text-rose-500');
     } else {
       // Mark message as sent/delivered locally (no automatic fake typing or bot reply)
       setTimeout(() => { msg.status = 'delivered'; renderMain(); }, 300);
