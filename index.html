@@ -50,7 +50,8 @@
     html, body {
       margin: 0;
       padding: 0;
-      height: 100%;
+      height: 100dvh;
+      max-height: 100dvh;
       width: 100%;
       overflow: hidden;
       font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -1038,7 +1039,9 @@ create policy "Users read only their own chats" on messages for select using (au
           addedAny = true;
         }
         if (addedAny) {
-          saveState(); renderMain(); renderSidebar(); renderNav();
+          saveState();
+          refreshMessagesStreamOnly(getActiveChat());
+          renderSidebar(); renderNav();
         }
       } catch {}
     },
@@ -2277,7 +2280,41 @@ create policy "Users read only their own chats" on messages for select using (au
   /* =========================================================
      8. MAIN CHAT PANE RENDERER
      ========================================================= */
+  function refreshMessagesStreamOnly(chat) {
+    const sc = document.getElementById('messages-scroll');
+    if (!sc || !chat || chat.id !== state.activeChatId) {
+      renderMain();
+      return;
+    }
+    const nearBottom = (sc.scrollHeight - sc.scrollTop - sc.clientHeight) < 120;
+    const prevTop = sc.scrollTop;
+    let displayMsgs = chat.messages;
+    if (state.showInChatSearch && state.inChatSearch.trim()) {
+      const q = state.inChatSearch.toLowerCase();
+      displayMsgs = displayMsgs.filter(m => (m.text || m.fileName || m.question || '').toLowerCase().includes(q));
+    }
+    sc.innerHTML = `
+      <div class="flex justify-center mb-3">
+        <button id="banner-verify-btn" class="max-w-md text-center px-3.5 py-2 rounded-xl bg-amber-100/90 dark:bg-[#182229] text-[11.5px] text-amber-900 dark:text-[#ffd279] border border-amber-300/60 dark:border-amber-500/20 shadow-sm hover:brightness-105 transition">
+          <i data-lucide="lock" class="w-3 h-3 inline mr-1 -mt-0.5"></i>
+          Messages and calls are end-to-end encrypted with <strong>AES-256-GCM</strong>. Tap to verify Safety Number.
+        </button>
+      </div>
+      ${displayMsgs.map(msg => renderMessageBubble(chat, msg)).join('')}
+    `;
+    const bv = document.getElementById('banner-verify-btn');
+    if (bv) bv.addEventListener('click', () => { state.infoDrawerMode = 'crypto'; renderInfoDrawer(); });
+    bindMessageBubbleEvents(chat, sc);
+    if (window.lucide) lucide.createIcons({ nodes: [sc] });
+    sc.scrollTop = nearBottom ? sc.scrollHeight : prevTop;
+  }
+
   function renderMain() {
+    const _prevInput = document.getElementById('composer-input');
+    const _wasFocused = _prevInput && document.activeElement === _prevInput;
+    const _savedDraft = _prevInput ? _prevInput.value : '';
+    const _savedSelStart = _prevInput ? _prevInput.selectionStart : null;
+    const _savedSelEnd = _prevInput ? _prevInput.selectionEnd : null;
     const main = document.getElementById('main-panel');
     const chat = getActiveChat();
 
@@ -2475,6 +2512,14 @@ create policy "Users read only their own chats" on messages for select using (au
 
     bindMainListeners(chat);
     if (window.lucide) lucide.createIcons({ nodes: [main] });
+    const _newInput = document.getElementById('composer-input');
+    if (_newInput && _wasFocused) {
+      if (!state.editingMsgId && _savedDraft) _newInput.value = _savedDraft;
+      _newInput.focus({ preventScroll: true });
+      if (_savedSelStart !== null && _savedSelEnd !== null) {
+        try { _newInput.setSelectionRange(_savedSelStart, _savedSelEnd); } catch {}
+      }
+    }
   }
 
   function renderMessageBubble(chat, msg) {
@@ -2792,6 +2837,10 @@ create policy "Users read only their own chats" on messages for select using (au
 
     // Message actions
     const main = document.getElementById('main-panel');
+    bindMessageBubbleEvents(chat, main);
+  }
+
+  function bindMessageBubbleEvents(chat, main) {
     main.querySelectorAll('[data-react-msg]').forEach(btn => {
       btn.addEventListener('click', () => {
         const [mid, em] = btn.dataset.reactMsg.split(':');
@@ -3129,7 +3178,7 @@ create policy "Users read only their own chats" on messages for select using (au
       if (sentRes?.ok && sentRes.id) msg.id = sentRes.id;
       msg.status = sentRes?.ok ? 'delivered' : 'sent';
       saveState();
-      renderMain();
+      refreshMessagesStreamOnly(chat);
       if (!sentRes?.ok) showToast(sentRes?.error || 'Could not send message', 'alert-circle', 'text-rose-500');
     } else {
       // Mark message as sent/delivered locally (no automatic fake typing or bot reply)
