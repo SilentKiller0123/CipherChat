@@ -997,7 +997,8 @@ create policy "Users read only their own chats" on messages for select using (au
       }
       try {
         const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-        this.client = mod.createClient(this.url, this.anonKey);
+        const cleanUrl = this.url.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+        this.client = mod.createClient(cleanUrl, this.anonKey.trim());
         this.connected = true;
         this.subscribeInbox();
         return true;
@@ -3668,7 +3669,7 @@ create policy "Users read only their own chats" on messages for select using (au
             const accounts = getAccounts();
             const acc = ensureAccountObj();
 
-            const cloudEmail = raw + '@cipherchat.local';
+            const cloudEmail = raw + '@cipherchat.app';
             subUser.disabled = true;
             subUser.textContent = userMode === 'signup' ? 'Creating account...' : 'Checking account...';
             err.textContent = '';
@@ -3685,7 +3686,12 @@ create policy "Users read only their own chats" on messages for select using (au
               // 1) Try saving in Supabase Cloud so it works on EVERY device!
               const res = await CloudSync.signUpCloud({ email: cloudEmail, password: pass, username: raw, displayName: disp });
               if (!res.ok && !res.offline) {
-                err.textContent = res.error || 'Could not create cloud account.';
+                const lowSu = (res.error || '').toLowerCase();
+                if (lowSu.includes('already registered')) {
+                  err.textContent = 'That username already exists. Switch to Log In (Existing).';
+                } else {
+                  err.textContent = res.error || 'Could not create cloud account.';
+                }
                 subUser.disabled = false; subUser.textContent = 'Create Protected Account';
                 return;
               }
@@ -3746,7 +3752,14 @@ create policy "Users read only their own chats" on messages for select using (au
                 return;
               }
 
-              err.textContent = res.error || 'Invalid username or password.';
+              const lowErr = (res.error || '').toLowerCase();
+              if (lowErr.includes('email not confirmed')) {
+                err.textContent = 'Turn OFF "Confirm email" in Supabase -> Authentication -> Providers -> Email, then try again.';
+              } else if (lowErr.includes('invalid login credentials')) {
+                err.textContent = 'Wrong username or password (or create this account in Sign Up first).';
+              } else {
+                err.textContent = res.error || 'Invalid username or password.';
+              }
               subUser.disabled = false; subUser.textContent = 'Log In';
             }
           });
