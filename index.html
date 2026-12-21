@@ -1170,6 +1170,18 @@ create policy "Users read only their own chats" on messages for select using (au
           const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
           const text = await CryptoEngine.decryptText(chat.id, packet);
           const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
+          if (typeof text === 'string' && text.startsWith('__GAME_SCORE__:')) {
+            if (!isMe) {
+              try {
+                const sc = JSON.parse(text.slice('__GAME_SCORE__:'.length));
+                if (gm.active && gm.chatId === chat.id && sc.score > gm.oppScore) {
+                  gm.oppScore = sc.score;
+                  updateGameHUD();
+                }
+              } catch {}
+            }
+            continue;
+          }
           chat.messages.push(buildMessageFromDecrypted(text, {
             id: row.id, sender: isMe ? 'me' : 'them', senderName: isMe ? 'You' : chat.name,
             time: t, status: 'read', starred: false, reactions: {}, packet
@@ -1198,6 +1210,16 @@ create policy "Users read only their own chats" on messages for select using (au
             if (!chat || chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
             const text = await CryptoEngine.decryptText(chat.id, packet);
+            if (typeof text === 'string' && text.startsWith('__GAME_SCORE__:')) {
+              try {
+                const sc = JSON.parse(text.slice('__GAME_SCORE__:'.length));
+                if (gm.active && gm.chatId === chat.id) {
+                  gm.oppScore = Math.max(gm.oppScore, Number(sc.score) || 0);
+                  updateGameHUD();
+                }
+              } catch {}
+              return;
+            }
             const newMsg = buildMessageFromDecrypted(text, {
               id: row.id || uid('m'), sender: 'them', senderName: chat.name,
               time: nowTime(), status: 'read', starred: false, reactions: {}, packet
@@ -2726,7 +2748,8 @@ create policy "Users read only their own chats" on messages for select using (au
     ` : '';
 
     return `
-      <div class="flex ${wrapClass} group anim-msg" data-msg-row="${msg.id}">
+      <div class="flex ${wrapClass} group anim-msg relative touch-pan-y select-none" data-msg-row="${msg.id}">
+        <div class="swipe-reply-icon pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-wa-teal/20 text-wa-teal flex items-center justify-center opacity-0 transition-opacity"><i data-lucide="reply" class="w-4 h-4"></i></div>
         <div class="max-w-[85%] sm:max-w-[70%] relative">
           <div class="px-3 py-2 rounded-2xl shadow-sm ${bubbleClass}">
             ${(chat.isGroup && !isMe) ? `<p class="text-[11px] font-bold text-wa-teal mb-0.5">${esc(msg.senderName)}</p>` : ''}
@@ -2896,6 +2919,58 @@ create policy "Users read only their own chats" on messages for select using (au
     main.querySelectorAll('[data-play-game]').forEach(btn => {
       btn.addEventListener('click', () => startMindGame(btn.dataset.playGame));
     });
+    // Slide/Swipe right to reply (works with touch on mobile & mouse drag on desktop)
+    main.querySelectorAll('[data-msg-row]').forEach(row => {
+      const msgId = row.dataset.msgRow;
+      const bubbleWrap = row.querySelector('.relative');
+      const icon = row.querySelector('.swipe-reply-icon');
+      if (!bubbleWrap) return;
+      let startX = 0, startY = 0, dx = 0, dragging = false, decided = false;
+
+      const onStart = (x, y) => { startX = x; startY = y; dx = 0; dragging = true; decided = false; };
+      const onMove = (x, y, e) => {
+        if (!dragging) return;
+        const mx = x - startX;
+        const my = y - startY;
+        if (!decided) {
+          if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 6) { dragging = false; return; }
+          if (Math.abs(mx) > 6) decided = true;
+        }
+        if (mx > 0) {
+          if (e && e.cancelable) e.preventDefault();
+          dx = Math.min(72, mx);
+          bubbleWrap.style.transition = 'none';
+          bubbleWrap.style.transform = `translateX(${dx}px)`;
+          if (icon) icon.style.opacity = String(Math.min(1, dx / 52));
+        }
+      };
+      const onEnd = () => {
+        if (!dragging) return;
+        dragging = false;
+        bubbleWrap.style.transition = 'transform 0.18s ease-out';
+        bubbleWrap.style.transform = 'translateX(0px)';
+        if (icon) icon.style.opacity = '0';
+        if (dx >= 52) {
+          const m = chat.messages.find(item => item.id === msgId);
+          if (m && !m.deleted) {
+            state.replyToMsgId = msgId;
+            state.editingMsgId = null;
+            renderMain();
+            document.getElementById('composer-input')?.focus();
+          }
+        }
+        dx = 0;
+      };
+
+      row.addEventListener('touchstart', (e) => onStart(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+      row.addEventListener('touchmove', (e) => onMove(e.touches[0].clientX, e.touches[0].clientY, e), { passive: false });
+      row.addEventListener('touchend', onEnd);
+      row.addEventListener('mousedown', (e) => { if (e.target.closest('button')) return; onStart(e.clientX, e.clientY); });
+      row.addEventListener('mousemove', (e) => { if (dragging) onMove(e.clientX, e.clientY, e); });
+      row.addEventListener('mouseup', onEnd);
+      row.addEventListener('mouseleave', onEnd);
+    });
+
     main.querySelectorAll('[data-vote-poll]').forEach(btn => {
       btn.addEventListener('click', () => {
         const [mid, oid] = btn.dataset.votePoll.split(':');
@@ -4451,16 +4526,13 @@ create policy "Users read only their own chats" on messages for select using (au
       if (gm.timeLeft <= 0) finishMindGame();
     }, 1000);
 
-    // Live Partner Score Pace (realistic opponent speed)
+    // Real live score sync: poll/listen for partner's actual encrypted score packets
     gm.oppTimerId = setInterval(() => {
       if (!gm.active) return;
-      if (Math.random() < 0.72) {
-        const gain = type === 'memory' ? 20 : (Math.random() < 0.35 ? 15 : 10);
-        gm.oppScore += gain;
-        updateGameHUD();
-        if (type === 'memory' && gm.oppScore >= 120) finishMindGame();
+      if (chat.remoteId) {
+        CloudSync.loadInboxHistory();
       }
-    }, type === 'memory' ? 4200 : 2100);
+    }, 2500);
 
     if (type === 'math') renderMathQuestion();
     else if (type === 'stroop') renderStroopQuestion();
@@ -4505,11 +4577,11 @@ create policy "Users read only their own chats" on messages for select using (au
         const val = Number(btn.dataset.mathAns);
         if (val === ans) {
           gm.correct++; gm.streak++; gm.bestStreak = Math.max(gm.bestStreak, gm.streak);
-          gm.meScore += 10 + (gm.streak >= 3 ? 5 : 0);
+          gm.meScore += 10;
+          pushLiveGameScore();
           btn.className = 'py-4 rounded-2xl bg-emerald-500 text-[#0b141a] text-2xl font-black transition';
         } else {
           gm.wrong++; gm.streak = 0;
-          gm.meScore = Math.max(0, gm.meScore - 3);
           btn.className = 'py-4 rounded-2xl bg-rose-500 text-white text-2xl font-black transition';
         }
         updateGameHUD();
@@ -4547,10 +4619,10 @@ create policy "Users read only their own chats" on messages for select using (au
         if (!gm.active) return;
         if (btn.dataset.stroopAns === inkObj.name) {
           gm.correct++; gm.streak++; gm.bestStreak = Math.max(gm.bestStreak, gm.streak);
-          gm.meScore += 10 + (gm.streak >= 3 ? 5 : 0);
+          gm.meScore += 10;
+          pushLiveGameScore();
         } else {
           gm.wrong++; gm.streak = 0;
-          gm.meScore = Math.max(0, gm.meScore - 3);
         }
         updateGameHUD();
         setTimeout(renderStroopQuestion, 130);
@@ -4596,7 +4668,8 @@ create policy "Users read only their own chats" on messages for select using (au
             c1.matched = true; c2.matched = true;
             ms.open = []; ms.lock = false; ms.matchedPairs++;
             gm.correct++; gm.streak++; gm.bestStreak = Math.max(gm.bestStreak, gm.streak);
-            gm.meScore += 20;
+            gm.meScore += 10;
+            pushLiveGameScore();
             updateGameHUD();
             renderMemoryGrid();
             if (ms.matchedPairs === 6) setTimeout(finishMindGame, 250);
@@ -4611,6 +4684,36 @@ create policy "Users read only their own chats" on messages for select using (au
         }
       });
     });
+  }
+
+  async function pushLiveGameScore() {
+    const chat = state.chats.find(c => c.id === gm.chatId);
+    if (!chat || !chat.remoteId) return;
+    try {
+      const payloadStr = '__GAME_SCORE__:' + JSON.stringify({ gameType: gm.type, score: gm.meScore });
+      const packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+      await CloudSync.pushEncrypted(chat.remoteId, packet);
+    } catch {}
+  }
+
+  async function postGameResultToChat() {
+    const chat = state.chats.find(c => c.id === gm.chatId);
+    const info = MIND_GAMES[gm.type] || MIND_GAMES.math;
+    if (!chat) return;
+    const winnerText = gm.meScore > gm.oppScore ? 'You Won!' : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won`);
+    const payloadStr = '__GAME_RESULT__:' + JSON.stringify({ gameType: gm.type, gameTitle: info.title, winnerText, meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name });
+    let packet = null;
+    if (chat.remoteId) {
+      packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+      await CloudSync.pushEncrypted(chat.remoteId, packet);
+    }
+    chat.messages.push({
+      id: uid('m'), sender: 'me', senderName: 'You', type: 'game_result',
+      gameType: gm.type, gameTitle: info.title, winnerText,
+      meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name,
+      time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
+    });
+    saveState(); renderMain(); renderSidebar();
   }
 
   function finishMindGame() {
@@ -4652,6 +4755,7 @@ create policy "Users read only their own chats" on messages for select using (au
     const acc = totalAns ? Math.round((gm.correct / totalAns) * 100) : 0;
     document.getElementById('gm-win-stats').textContent = `Accuracy: ${acc}% • Best Streak: ${gm.bestStreak}x • Correct: ${gm.correct}`;
     document.getElementById('gm-winner-modal').classList.remove('hidden');
+    postGameResultToChat();
     if (window.lucide) lucide.createIcons({ nodes: [document.getElementById('gm-winner-modal')] });
   }
 
@@ -4664,28 +4768,10 @@ create policy "Users read only their own chats" on messages for select using (au
     document.getElementById('gm-winner-modal').classList.add('hidden');
     startMindGame(gm.type);
   });
-  document.getElementById('gm-share-result-btn').addEventListener('click', async () => {
-    const chat = state.chats.find(c => c.id === gm.chatId);
-    const info = MIND_GAMES[gm.type] || MIND_GAMES.math;
-    if (chat) {
-      const winnerText = gm.meScore > gm.oppScore ? 'You Won!' : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won`);
-      const payloadStr = '__GAME_RESULT__:' + JSON.stringify({ gameType: gm.type, gameTitle: info.title, winnerText, meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name });
-      let packet = null;
-      if (chat.remoteId) {
-        packet = await CryptoEngine.encryptText(chat.id, payloadStr);
-        await CloudSync.pushEncrypted(chat.remoteId, packet);
-      }
-      chat.messages.push({
-        id: uid('m'), sender: 'me', senderName: 'You', type: 'game_result',
-        gameType: gm.type, gameTitle: info.title, winnerText,
-        meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name,
-        time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
-      });
-      saveState(); renderMain(); renderSidebar();
-      showToast(chat.remoteId ? 'Score card synced live to chat!' : 'Score card posted to chat!', 'trophy', 'text-amber-400');
-    }
+  document.getElementById('gm-share-result-btn').addEventListener('click', () => {
     document.getElementById('gm-winner-modal').classList.add('hidden');
     document.getElementById('game-overlay').classList.add('hidden');
+    showToast('Scores posted to chat!', 'trophy', 'text-amber-400');
   });
 
   async function initApp() {
