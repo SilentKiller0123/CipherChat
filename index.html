@@ -417,6 +417,7 @@
   <!-- HIDDEN FILE INPUTS -->
   <input id="file-image-input" type="file" accept="image/*" class="hidden" />
   <input id="file-doc-input" type="file" class="hidden" />
+  <input id="file-video-input" type="file" accept="video/*" class="hidden" />
   <input id="file-import-input" type="file" accept=".json" class="hidden" />
   <input id="file-avatar-input" type="file" accept="image/*" class="hidden" />
 
@@ -777,13 +778,25 @@ create policy "Users read only their own chats" on messages for select using (au
     if (typeof rawText === 'string' && rawText.startsWith('__GAME_CHALLENGE__:')) {
       try {
         const g = JSON.parse(rawText.slice('__GAME_CHALLENGE__:'.length));
-        return { ...baseMeta, type: 'game_challenge', gameType: g.gameType || 'math', gameTitle: g.gameTitle || 'Mind Game Duel', gameDesc: g.gameDesc || 'Tap to play!', durationLabel: g.durationLabel || '30s Blitz' };
+        return { ...baseMeta, type: 'game_challenge', matchId: g.matchId || baseMeta.id, gameType: g.gameType || 'math', gameTitle: g.gameTitle || 'Mind Game Duel', gameDesc: g.gameDesc || 'Tap to play!', durationLabel: g.durationLabel || '30s Blitz', p1Score: (typeof g.p1Score === 'number' ? g.p1Score : null), p1Name: g.p1Name || '' };
       } catch {}
     }
     if (typeof rawText === 'string' && rawText.startsWith('__REPLY_MSG__:')) {
       try {
         const rp = JSON.parse(rawText.slice('__REPLY_MSG__:'.length));
         return { ...baseMeta, type: 'text', text: rp.text || '', replyToId: rp.replyToId || null };
+      } catch {}
+    }
+    if (typeof rawText === 'string' && rawText.startsWith('__VOICE__:')) {
+      try {
+        const v = JSON.parse(rawText.slice('__VOICE__:'.length));
+        return { ...baseMeta, type: 'voice', duration: v.duration || '0:01', waveform: v.waveform || [], dataUrl: v.dataUrl || '' };
+      } catch {}
+    }
+    if (typeof rawText === 'string' && rawText.startsWith('__VIDEO__:')) {
+      try {
+        const vd = JSON.parse(rawText.slice('__VIDEO__:'.length));
+        return { ...baseMeta, type: 'video', dataUrl: vd.dataUrl || '', fileName: vd.fileName || 'video.mp4', fileSize: vd.fileSize || '' };
       } catch {}
     }
     if (typeof rawText === 'string' && rawText.startsWith('__IMAGE__:')) {
@@ -798,7 +811,7 @@ create policy "Users read only their own chats" on messages for select using (au
     if (typeof rawText === 'string' && rawText.startsWith('__GAME_RESULT__:')) {
       try {
         const r = JSON.parse(rawText.slice('__GAME_RESULT__:'.length));
-        return { ...baseMeta, type: 'game_result', gameType: r.gameType || 'math', gameTitle: r.gameTitle || 'Mind Game Duel', winnerText: r.winnerText || 'Match Finished', meScore: r.meScore || 0, oppScore: r.oppScore || 0, oppName: r.oppName || 'Partner' };
+        return { ...baseMeta, type: 'game_result', matchId: r.matchId || null, gameType: r.gameType || 'math', gameTitle: r.gameTitle || 'Mind Game Duel', winnerText: r.winnerText || 'Waiting...', meScore: r.meScore, oppScore: r.oppScore, p1Name: r.p1Name || 'Player 1', oppName: r.oppName || 'Player 2', waiting: !!r.waiting };
       } catch {}
     }
     return { ...baseMeta, type: 'text', text: rawText };
@@ -966,14 +979,29 @@ create policy "Users read only their own chats" on messages for select using (au
           const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
           const text = await CryptoEngine.decryptText(chat.id, packet);
           const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
+          if (typeof text === 'string' && text.startsWith('__EDIT_MSG__:')) {
+            try {
+              const ed = JSON.parse(text.slice('__EDIT_MSG__:'.length));
+              const target = chat.messages.find(x => x.id === ed.targetId);
+              if (target && target.text !== ed.text) {
+                target.text = ed.text;
+                target.edited = true;
+                addedAny = true;
+              }
+            } catch {}
+            continue;
+          }
           if (typeof text === 'string' && text.startsWith('__REACT_MSG__:')) {
             try {
               const rc = JSON.parse(text.slice('__REACT_MSG__:'.length));
               const target = chat.messages.find(x => x.id === rc.targetId);
               if (target) {
                 target.reactions = target.reactions || {};
-                target.reactions[rc.emoji] = rc.active ? 1 : 0;
-                addedAny = true;
+                const nv = rc.active ? 1 : 0;
+                if (target.reactions[rc.emoji] !== nv) {
+                  target.reactions[rc.emoji] = nv;
+                  addedAny = true;
+                }
               }
             } catch {}
             continue;
@@ -1030,6 +1058,18 @@ create policy "Users read only their own chats" on messages for select using (au
             if (!chat || chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
             const text = await CryptoEngine.decryptText(chat.id, packet);
+            if (typeof text === 'string' && text.startsWith('__EDIT_MSG__:')) {
+              try {
+                const ed = JSON.parse(text.slice('__EDIT_MSG__:'.length));
+                const target = chat.messages.find(x => x.id === ed.targetId);
+                if (target) {
+                  target.text = ed.text;
+                  target.edited = true;
+                  saveState(); renderMain(); renderSidebar();
+                }
+              } catch {}
+              return;
+            }
             if (typeof text === 'string' && text.startsWith('__REACT_MSG__:')) {
               try {
                 const rc = JSON.parse(text.slice('__REACT_MSG__:'.length));
@@ -2403,6 +2443,7 @@ create policy "Users read only their own chats" on messages for select using (au
           <div id="attach-popover" class="hidden absolute bottom-[62px] left-12 bg-white dark:bg-wa-darkHeader border border-gray-200 dark:border-wa-darkBorder rounded-2xl shadow-2xl p-2 w-52 z-30 space-y-0.5">
             <button data-attach="image" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="image" class="w-4 h-4 text-violet-400"></i> Photo / Image</button>
             <button data-attach="viewonce" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="eye-off" class="w-4 h-4 text-amber-400"></i> View-Once Photo</button>
+            <button data-attach="video" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="video" class="w-4 h-4 text-rose-400"></i> Video (Compressed)</button>
             <button data-attach="doc" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="file-text" class="w-4 h-4 text-sky-400"></i> Encrypted Document</button>
             <button data-attach="poll" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="bar-chart-3" class="w-4 h-4 text-wa-teal"></i> Poll</button>
             <button data-attach="location" class="w-full px-3 py-2 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkHover flex items-center gap-2.5 text-sm"><i data-lucide="map-pin" class="w-4 h-4 text-emerald-400"></i> Share Location</button>
@@ -2484,6 +2525,13 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
         </div>
       `;
+    } else if (msg.type === 'video') {
+      bodyHtml = `
+        <div class="rounded-lg overflow-hidden max-w-[270px] space-y-1">
+          <video src="${msg.dataUrl}" controls playsinline class="w-full max-h-60 rounded-lg bg-black"></video>
+          <p class="text-[10.5px] opacity-75 truncate">${esc(msg.fileName || 'Video')} ${msg.fileSize ? '• ' + esc(msg.fileSize) : ''}</p>
+        </div>
+      `;
     } else if (msg.type === 'image') {
       bodyHtml = `
         <div class="rounded-lg overflow-hidden max-w-[260px]">
@@ -2555,7 +2603,7 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
           <p class="font-bold text-sm">${esc(msg.gameTitle)}</p>
           <p class="text-[11px] text-gray-300 leading-snug">${esc(msg.gameDesc)}</p>
-          <button data-play-game="${esc(msg.gameType)}" class="w-full py-2 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-xs font-black tracking-wide transition shadow">
+          <button data-play-game="${esc(msg.gameType)}" data-match-id="${esc(msg.matchId || msg.id)}" class="w-full py-2 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-xs font-black tracking-wide transition shadow">
             PLAY CHALLENGE
           </button>
         </div>
@@ -2569,15 +2617,15 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
           <div class="grid grid-cols-2 gap-2 text-center">
             <div class="rounded-lg bg-wa-teal/15 py-1.5">
-              <p class="text-[10px] text-gray-300">You</p>
+              <p class="text-[10px] text-gray-300 truncate">${esc(msg.p1Name || "Player 1")}</p>
               <p class="text-lg font-black text-wa-teal leading-tight">${msg.meScore}</p>
             </div>
             <div class="rounded-lg bg-rose-500/15 py-1.5">
               <p class="text-[10px] text-gray-300">${esc(msg.oppName)}</p>
-              <p class="text-lg font-black text-rose-400 leading-tight">${msg.oppScore}</p>
+              <p class="text-lg font-black text-rose-400 leading-tight">${(msg.oppScore === null || msg.oppScore === undefined || msg.waiting) ? "Waiting..." : msg.oppScore}</p>
             </div>
           </div>
-          <button data-play-game="${esc(msg.gameType)}" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold transition">Rematch</button>
+          <button data-play-game="${esc(msg.gameType)}" data-match-id="${esc(msg.matchId || msg.id)}" class="w-full py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold transition">Rematch</button>
         </div>
       `;
     } else if (msg.type === 'contact') {
@@ -2725,6 +2773,7 @@ create policy "Users read only their own chats" on messages for select using (au
         const t = btn.dataset.attach;
         if (t === 'image') { window._pendingViewOnce = false; document.getElementById('file-image-input').click(); }
         else if (t === 'viewonce') { window._pendingViewOnce = true; document.getElementById('file-image-input').click(); }
+        else if (t === 'video') document.getElementById('file-video-input').click();
         else if (t === 'doc') document.getElementById('file-doc-input').click();
         else if (t === 'poll') openPollModal();
         else if (t === 'location') sendLocationMessage();
@@ -2791,7 +2840,7 @@ create policy "Users read only their own chats" on messages for select using (au
       btn.addEventListener('click', () => openViewOnceModal(chat, btn.dataset.openViewonce));
     });
     main.querySelectorAll('[data-play-game]').forEach(btn => {
-      btn.addEventListener('click', () => startMindGame(btn.dataset.playGame));
+      btn.addEventListener('click', () => startMindGame(btn.dataset.playGame, btn.dataset.matchId || null));
     });
     // Slide/Swipe right to reply (works with touch on mobile & mouse drag on desktop)
     main.querySelectorAll('[data-msg-row]').forEach(row => {
@@ -3039,10 +3088,21 @@ create policy "Users read only their own chats" on messages for select using (au
 
     if (state.editingMsgId) {
       const m = chat.messages.find(x => x.id === state.editingMsgId);
-      if (m) { m.text = text; m.packet = packet; m.edited = true; }
+      if (m) {
+        m.text = text; m.packet = packet; m.edited = true;
+        if (chat.remoteId) {
+          (async () => {
+            try {
+              const edStr = '__EDIT_MSG__:' + JSON.stringify({ targetId: m.id, text });
+              const edPkt = await CryptoEngine.encryptText(chat.id, edStr);
+              await CloudSync.pushEncrypted(chat.remoteId, edPkt);
+            } catch {}
+          })();
+        }
+      }
       state.editingMsgId = null;
       saveState(); renderMain(); renderSidebar();
-      showToast('Message edited & re-encrypted', 'lock');
+      showToast('Message edited & synced!', 'check');
       return;
     }
 
@@ -3124,71 +3184,142 @@ create policy "Users read only their own chats" on messages for select using (au
   }
 
   /* Voice Recording */
-  function startVoiceRecording() {
+  let _mediaRecorder = null;
+  let _audioChunks = [];
+  let _audioStream = null;
+  let _activeAudioEl = null;
+
+  async function startVoiceRecording() {
     if (state.recording.active) return;
+    _audioChunks = [];
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        _audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        _mediaRecorder = new MediaRecorder(_audioStream);
+        _mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) _audioChunks.push(ev.data); };
+        _mediaRecorder.start();
+      }
+    } catch {
+      _mediaRecorder = null;
+      showToast('Mic unavailable — recording visual timer clip', 'mic-off', 'text-amber-500');
+    }
     state.recording = { active: true, startTime: Date.now(), seconds: 0, timerId: null };
     state.recording.timerId = setInterval(() => {
       state.recording.seconds++;
       const el = document.getElementById('rec-timer');
       if (el) {
         const m = Math.floor(state.recording.seconds / 60);
-        const s = String(state.recording.seconds % 60).padStart(2, '0');
-        el.textContent = `${m}:${s}`;
+        const sec = String(state.recording.seconds % 60).padStart(2, '0');
+        el.textContent = `${m}:${sec}`;
       }
     }, 1000);
     renderMain();
   }
+
   function cancelVoiceRecording() {
     clearInterval(state.recording.timerId);
+    try { if (_mediaRecorder && _mediaRecorder.state !== 'inactive') _mediaRecorder.stop(); } catch {}
+    try { if (_audioStream) _audioStream.getTracks().forEach(t => t.stop()); } catch {}
+    _mediaRecorder = null; _audioStream = null; _audioChunks = [];
     state.recording = { active: false, startTime: 0, seconds: 0, timerId: null };
     renderMain();
   }
+
   function sendVoiceRecording() {
     const chat = getActiveChat();
     const secs = Math.max(1, state.recording.seconds);
     clearInterval(state.recording.timerId);
-    state.recording = { active: false, startTime: 0, seconds: 0, timerId: null };
-    if (!chat) return;
     const dur = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
     const wave = Array.from({ length: 20 }, () => Math.floor(20 + Math.random() * 75));
-    chat.messages.push({
-      id: uid('m'), sender: 'me', senderName: 'You', type: 'voice',
-      duration: dur, waveform: wave, time: nowTime(), status: 'read', starred: false, reactions: {}, packet: null
-    });
-    saveState(); renderMain(); renderSidebar();
-    showToast('Encrypted voice message sent', 'mic');
+    state.recording = { active: false, startTime: 0, seconds: 0, timerId: null };
+    renderMain();
+    if (!chat) return;
+
+    const finalizeSend = async (dataUrl) => {
+      const msg = {
+        id: uid('m'), sender: 'me', senderName: 'You', type: 'voice',
+        duration: dur, waveform: wave, dataUrl: dataUrl || '',
+        time: nowTime(), status: 'sent', starred: false, reactions: {}, packet: null
+      };
+      chat.messages.push(msg);
+      saveState(); renderMain(); renderSidebar();
+
+      if (chat.remoteId) {
+        const payloadStr = '__VOICE__:' + JSON.stringify({ duration: dur, waveform: wave, dataUrl: dataUrl || '' });
+        const packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+        msg.packet = packet;
+        const res = await CloudSync.pushEncrypted(chat.remoteId, packet);
+        if (res?.ok && res.id) msg.id = res.id;
+        msg.status = res?.ok ? 'delivered' : 'sent';
+        saveState(); renderMain();
+        showToast(res?.ok ? 'Voice note sent!' : (res?.error || 'Could not send voice note'), 'mic');
+      } else {
+        msg.status = 'delivered'; saveState(); renderMain();
+        showToast('Voice note saved', 'mic');
+      }
+    };
+
+    if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
+      const mr = _mediaRecorder;
+      mr.onstop = () => {
+        try { if (_audioStream) _audioStream.getTracks().forEach(t => t.stop()); } catch {}
+        const blob = new Blob(_audioChunks, { type: mr.mimeType || 'audio/webm' });
+        _mediaRecorder = null; _audioStream = null; _audioChunks = [];
+        const reader = new FileReader();
+        reader.onload = () => finalizeSend(reader.result);
+        reader.onerror = () => finalizeSend('');
+        reader.readAsDataURL(blob);
+      };
+      try { mr.stop(); } catch { finalizeSend(''); }
+    } else {
+      finalizeSend('');
+    }
   }
 
   function toggleVoicePlayback(msgId) {
+    const chat = getActiveChat();
+    const msg = chat?.messages.find(m => m.id === msgId);
     if (state.audioPlayback.msgId === msgId) {
       clearInterval(state.audioPlayback.timerId);
+      if (_activeAudioEl) { try { _activeAudioEl.pause(); } catch {} _activeAudioEl = null; }
       state.audioPlayback.msgId = null;
       state.audioPlayback.progress = 0;
       renderMain();
       return;
     }
     clearInterval(state.audioPlayback.timerId);
+    if (_activeAudioEl) { try { _activeAudioEl.pause(); } catch {} _activeAudioEl = null; }
     state.audioPlayback.msgId = msgId;
     state.audioPlayback.progress = 0;
-    // Play subtle synthesized beep via Web Audio
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.frequency.value = 520;
-      g.gain.value = 0.03;
-      osc.connect(g); g.connect(ctx.destination);
-      osc.start(); setTimeout(() => { osc.stop(); ctx.close(); }, 120);
-    } catch {}
-    state.audioPlayback.timerId = setInterval(() => {
-      state.audioPlayback.progress += 4 * state.audioPlayback.speed;
-      if (state.audioPlayback.progress >= 100) {
-        clearInterval(state.audioPlayback.timerId);
+
+    if (msg?.dataUrl) {
+      const audio = new Audio(msg.dataUrl);
+      audio.playbackRate = state.audioPlayback.speed || 1;
+      _activeAudioEl = audio;
+      audio.play().catch(() => {});
+      audio.ontimeupdate = () => {
+        if (audio.duration > 0) {
+          state.audioPlayback.progress = Math.min(100, (audio.currentTime / audio.duration) * 100);
+          renderMain();
+        }
+      };
+      audio.onended = () => {
         state.audioPlayback.msgId = null;
         state.audioPlayback.progress = 0;
-      }
-      renderMain();
-    }, 150);
+        _activeAudioEl = null;
+        renderMain();
+      };
+    } else {
+      state.audioPlayback.timerId = setInterval(() => {
+        state.audioPlayback.progress += 6 * state.audioPlayback.speed;
+        if (state.audioPlayback.progress >= 100) {
+          clearInterval(state.audioPlayback.timerId);
+          state.audioPlayback.msgId = null;
+          state.audioPlayback.progress = 0;
+        }
+        renderMain();
+      }, 150);
+    }
   }
 
   /* =========================================================
@@ -3732,6 +3863,43 @@ create policy "Users read only their own chats" on messages for select using (au
       saveState(); renderMain();
       showToast(isVO ? 'View-Once photo added' : 'Photo added', 'image');
     }
+  });
+
+  document.getElementById('file-video-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    const chat = getActiveChat();
+    e.target.value = '';
+    if (!file || !chat) return;
+    if (file.size > 4.5 * 1024 * 1024) {
+      showToast('Please select a compact video under 4.5 MB', 'alert-circle', 'text-amber-500');
+      return;
+    }
+    const mbStr = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
+    showToast('Encrypting & sending video...', 'video');
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result;
+      const msg = {
+        id: uid('m'), sender: 'me', senderName: 'You', type: 'video',
+        dataUrl, fileName: file.name, fileSize: mbStr,
+        time: nowTime(), status: 'sent', starred: false, reactions: {}, packet: null
+      };
+      chat.messages.push(msg);
+      saveState(); renderMain(); renderSidebar();
+      if (chat.remoteId) {
+        const payloadStr = '__VIDEO__:' + JSON.stringify({ dataUrl, fileName: file.name, fileSize: mbStr });
+        const packet = await CryptoEngine.encryptText(chat.id, payloadStr);
+        msg.packet = packet;
+        const res = await CloudSync.pushEncrypted(chat.remoteId, packet);
+        if (res?.ok && res.id) msg.id = res.id;
+        msg.status = res?.ok ? 'delivered' : 'sent';
+        saveState(); renderMain();
+        showToast(res?.ok ? 'Video sent!' : (res?.error || 'Video upload failed'), res?.ok ? 'check-circle' : 'alert-circle', res?.ok ? 'text-wa-teal' : 'text-rose-500');
+      } else {
+        msg.status = 'delivered'; saveState(); renderMain();
+      }
+    };
+    reader.readAsDataURL(file);
   });
 
   document.getElementById('file-doc-input').addEventListener('change', (e) => {
@@ -4428,7 +4596,7 @@ create policy "Users read only their own chats" on messages for select using (au
 
   function updateGameHUD() {
     document.getElementById('gm-me-score').textContent = gm.meScore;
-    document.getElementById('gm-opp-score').textContent = gm.oppScore;
+    document.getElementById('gm-opp-score').textContent = 'Waiting';
     document.getElementById('gm-timer').textContent = gm.timeLeft;
     document.getElementById('gm-streak').textContent = gm.streak >= 2 ? `🔥 ${gm.streak}x Streak!` : '';
     const total = gm.meScore + gm.oppScore;
@@ -4443,7 +4611,7 @@ create policy "Users read only their own chats" on messages for select using (au
     gm.active = false;
   }
 
-  function startMindGame(type = 'math') {
+  function startMindGame(type = 'math', matchId = null) {
     const chat = getActiveChat();
     if (!chat) return;
     const info = MIND_GAMES[type] || MIND_GAMES.math;
@@ -4451,7 +4619,7 @@ create policy "Users read only their own chats" on messages for select using (au
     gm = {
       active: true, type, timerId: null, oppTimerId: null,
       timeLeft: info.duration, meScore: 0, oppScore: 0, streak: 0, bestStreak: 0,
-      correct: 0, wrong: 0, chatId: chat.id, memState: null
+      correct: 0, wrong: 0, chatId: chat.id, matchId: matchId || uid('match'), memState: null
     };
 
     document.getElementById('gm-title').textContent = info.title;
@@ -4648,18 +4816,36 @@ create policy "Users read only their own chats" on messages for select using (au
     const myLabel = (state.settings?.profileName && state.settings.profileName !== 'You')
       ? state.settings.profileName
       : (state.settings?.account?.username ? '@' + state.settings.account.username : 'Player 1');
-    const winnerText = gm.meScore > gm.oppScore ? `${myLabel} Won! 🏆` : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won! 🏆`);
-    const payloadStr = '__GAME_RESULT__:' + JSON.stringify({ gameType: gm.type, gameTitle: info.title, winnerText, meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name });
+
+    // Look for an earlier Waiting result card from Player 1 with the same matchId!
+    const prior = chat.messages.find(m => m.type === 'game_result' && m.matchId === gm.matchId && m.waiting && m.sender === 'them');
+    let payloadObj;
+    if (prior) {
+      const p1Score = Number(prior.meScore) || 0;
+      const p2Score = gm.meScore;
+      const p1Name = prior.p1Name || chat.name;
+      const winnerText = p2Score > p1Score ? `${myLabel} Won! 🏆` : (p1Score > p2Score ? `${p1Name} Won! 🏆` : 'Match Tied!');
+      payloadObj = {
+        matchId: gm.matchId, gameType: gm.type, gameTitle: info.title,
+        winnerText, meScore: p1Score, oppScore: p2Score, p1Name, oppName: myLabel, waiting: false
+      };
+    } else {
+      payloadObj = {
+        matchId: gm.matchId, gameType: gm.type, gameTitle: info.title,
+        winnerText: `Waiting for ${chat.name}...`,
+        meScore: gm.meScore, oppScore: null, p1Name: myLabel, oppName: chat.name, waiting: true
+      };
+    }
+
     let packet = null;
     if (chat.remoteId) {
+      const payloadStr = '__GAME_RESULT__:' + JSON.stringify(payloadObj);
       packet = await CryptoEngine.encryptText(chat.id, payloadStr);
       await CloudSync.pushEncrypted(chat.remoteId, packet);
     }
     chat.messages.push({
       id: uid('m'), sender: 'me', senderName: 'You', type: 'game_result',
-      gameType: gm.type, gameTitle: info.title, winnerText,
-      meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name,
-      time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
+      ...payloadObj, time: nowTime(), status: chat.remoteId ? 'delivered' : 'read', starred: false, reactions: {}, packet
     });
     saveState(); renderMain(); renderSidebar();
   }
@@ -4669,8 +4855,11 @@ create policy "Users read only their own chats" on messages for select using (au
     stopGameTimers();
     const chat = state.chats.find(c => c.id === gm.chatId);
     const oppName = chat ? chat.name : 'Partner';
-    const meWon = gm.meScore > gm.oppScore;
-    const tie = gm.meScore === gm.oppScore;
+    const priorWait = chat ? chat.messages.find(m => m.type === 'game_result' && m.matchId === gm.matchId && m.waiting && m.sender === 'them') : null;
+    const hasP1 = !!priorWait;
+    const p1LockedScore = hasP1 ? (Number(priorWait.meScore) || 0) : null;
+    const meWon = hasP1 && gm.meScore > p1LockedScore;
+    const tie = hasP1 && gm.meScore === p1LockedScore;
 
     const titleEl = document.getElementById('gm-win-title');
     const subEl = document.getElementById('gm-win-sub');
@@ -4692,15 +4881,20 @@ create policy "Users read only their own chats" on messages for select using (au
       titleEl.className = 'text-2xl font-black tracking-tight mb-1 text-amber-400';
       subEl.textContent = `Dead heat against ${oppName}! Play a rematch.`;
       iconEl.className = 'w-20 h-20 mx-auto rounded-full bg-sky-400/20 text-sky-400 flex items-center justify-center mb-3 ring-4 ring-sky-400/20';
+    } else if (!hasP1) {
+      titleEl.textContent = 'SCORE SUBMITTED!';
+      titleEl.className = 'text-2xl font-black tracking-tight mb-1 text-wa-teal';
+      subEl.textContent = `Waiting for ${oppName} to finish their turn!`;
+      iconEl.className = 'w-20 h-20 mx-auto rounded-full bg-wa-teal/20 text-wa-teal flex items-center justify-center mb-3 ring-4 ring-wa-teal/20';
     } else {
-      titleEl.textContent = `${oppName.toUpperCase()} WINS`;
+      titleEl.textContent = `${oppName.toUpperCase()} WINS! 🏆`;
       titleEl.className = 'text-2xl font-black tracking-tight mb-1 text-rose-400';
       subEl.textContent = 'Close match — hit Rematch to take the crown!';
       iconEl.className = 'w-20 h-20 mx-auto rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center mb-3 ring-4 ring-rose-400/20';
     }
 
     document.getElementById('gm-win-me').textContent = gm.meScore;
-    document.getElementById('gm-win-opp').textContent = gm.oppScore;
+    document.getElementById('gm-win-opp').textContent = hasP1 ? p1LockedScore : 'Waiting...';
     document.getElementById('gm-win-opp-label').textContent = oppName;
     const totalAns = gm.correct + gm.wrong;
     const acc = totalAns ? Math.round((gm.correct / totalAns) * 100) : 0;
