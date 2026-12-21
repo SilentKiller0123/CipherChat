@@ -418,6 +418,7 @@
   <input id="file-image-input" type="file" accept="image/*" class="hidden" />
   <input id="file-doc-input" type="file" class="hidden" />
   <input id="file-import-input" type="file" accept=".json" class="hidden" />
+  <input id="file-avatar-input" type="file" accept="image/*" class="hidden" />
 
 <script>
 (() => {
@@ -2060,7 +2061,9 @@ create policy "Users read only their own chats" on messages for select using (au
         <!-- Profile & Optional Account -->
         <div class="p-3.5 rounded-2xl bg-gray-50 dark:bg-wa-darkHeader border border-gray-200 dark:border-wa-darkBorder space-y-3">
           <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white font-bold flex items-center justify-center shrink-0">${esc(getMyInitials())}</div>
+            <div id="settings-av-wrap" class="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white font-bold flex items-center justify-center shrink-0 overflow-hidden cursor-pointer ring-2 ring-wa-teal/30" title="Click to change profile photo">${
+              s.profilePhoto ? `<img src="${s.profilePhoto}" alt="Profile" class="w-full h-full object-cover" />` : esc(getMyInitials())
+            }</div>
             <div class="flex-1 min-w-0">
               <p class="font-semibold text-sm truncate">${esc(s.profileName)}</p>
               <p class="text-[11px] text-wa-teal font-medium truncate">${
@@ -2210,6 +2213,7 @@ create policy "Users read only their own chats" on messages for select using (au
     `;
 
     document.getElementById('edit-profile-btn').addEventListener('click', openEditProfileModal);
+    document.getElementById('settings-av-wrap').addEventListener('click', () => document.getElementById('file-avatar-input').click());
     const sfBtn = document.getElementById('settings-friends-btn');
     if (sfBtn) sfBtn.addEventListener('click', openFriendsModal);
     const soBtn = document.getElementById('settings-signout-btn');
@@ -2969,6 +2973,9 @@ create policy "Users read only their own chats" on messages for select using (au
             <button id="drawer-block" class="w-full py-2.5 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-rose-500/25 transition">
               <i data-lucide="ban" class="w-4 h-4"></i> ${chat.blocked ? 'Unblock contact' : 'Block contact'}
             </button>
+            <button id="drawer-delete-chat" class="w-full py-2.5 rounded-xl bg-rose-600/20 text-rose-400 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-600 hover:text-white transition">
+              <i data-lucide="trash-2" class="w-4 h-4"></i> Delete chat
+            </button>
           </div>
         </div>
       `;
@@ -2985,6 +2992,7 @@ create policy "Users read only their own chats" on messages for select using (au
       drawer.querySelector('#drawer-fav').addEventListener('click', () => { chat.favorite = !chat.favorite; saveState(); renderInfoDrawer(); renderSidebar(); });
       drawer.querySelector('#drawer-archive').addEventListener('click', () => { chat.archived = !chat.archived; saveState(); renderInfoDrawer(); renderSidebar(); showToast(chat.archived ? 'Chat archived' : 'Chat unarchived'); });
       drawer.querySelector('#drawer-block').addEventListener('click', () => { chat.blocked = !chat.blocked; saveState(); renderInfoDrawer(); renderMain(); showToast(chat.blocked ? 'Contact blocked' : 'Contact unblocked'); });
+      drawer.querySelector('#drawer-delete-chat').addEventListener('click', () => openDeleteChatModal(chat));
     }
     if (window.lucide) lucide.createIcons({ nodes: [drawer] });
   }
@@ -3034,10 +3042,8 @@ create policy "Users read only their own chats" on messages for select using (au
       renderMain();
       if (!sentOk) showToast('Log in with your account to send live messages', 'alert-circle', 'text-amber-500');
     } else {
-      // Local demo chat: simulate delivery -> read -> encrypted peer reply
-      setTimeout(() => { msg.status = 'delivered'; renderMain(); }, 450);
-      setTimeout(() => { msg.status = 'read'; renderMain(); }, 1050);
-      simulatePeerReply(chat, text);
+      // Mark message as sent/delivered locally (no automatic fake typing or bot reply)
+      setTimeout(() => { msg.status = 'delivered'; renderMain(); }, 300);
     }
   }
 
@@ -3248,6 +3254,30 @@ create policy "Users read only their own chats" on messages for select using (au
     });
   }
 
+  function openDeleteChatModal(chat) {
+    openModal(`
+      <div class="p-6">
+        <h3 class="text-lg font-bold text-rose-500 mb-2 flex items-center gap-2"><i data-lucide="trash-2" class="w-5 h-5"></i> Delete Chat?</h3>
+        <p class="text-sm text-gray-500 dark:text-wa-darkMuted mb-5">Delete your chat with <strong>${esc(chat.name)}</strong> and all its messages from this device?</p>
+        <div class="flex justify-end gap-2">
+          <button id="dc-cancel" class="px-4 py-2 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm font-medium">Cancel</button>
+          <button id="dc-confirm" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-bold hover:bg-rose-500">Delete</button>
+        </div>
+      </div>
+    `, (box) => {
+      box.querySelector('#dc-cancel').addEventListener('click', closeModal);
+      box.querySelector('#dc-confirm').addEventListener('click', () => {
+        state.chats = state.chats.filter(c => c.id !== chat.id);
+        if (state.activeChatId === chat.id) {
+          state.activeChatId = state.chats.find(c => !c.archived && !c.locked)?.id || null;
+        }
+        state.infoDrawerMode = null;
+        saveState(); closeModal(); renderAll();
+        showToast(`Deleted chat with ${chat.name}`, 'trash-2', 'text-rose-400');
+      });
+    });
+  }
+
   function openChatMenuModal(chat) {
     openModal(`
       <div class="p-3 space-y-1">
@@ -3256,6 +3286,7 @@ create policy "Users read only their own chats" on messages for select using (au
         <button data-cm="pin" class="w-full px-4 py-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkPanel text-sm text-left flex items-center gap-3"><i data-lucide="pin" class="w-4 h-4"></i> ${chat.pinned ? 'Unpin chat' : 'Pin chat'}</button>
         <button data-cm="mute" class="w-full px-4 py-2.5 rounded-xl hover:bg-gray-100 dark:hover:bg-wa-darkPanel text-sm text-left flex items-center gap-3"><i data-lucide="bell-off" class="w-4 h-4"></i> ${chat.muted ? 'Unmute' : 'Mute notifications'}</button>
         <button data-cm="clear" class="w-full px-4 py-2.5 rounded-xl hover:bg-rose-500/10 text-rose-500 text-sm text-left flex items-center gap-3"><i data-lucide="eraser" class="w-4 h-4"></i> Clear chat messages</button>
+        <button data-cm="delete" class="w-full px-4 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-500 font-semibold text-sm text-left flex items-center gap-3"><i data-lucide="trash-2" class="w-4 h-4"></i> Delete chat</button>
       </div>
     `, (box) => {
       box.querySelectorAll('[data-cm]').forEach(btn => {
@@ -3266,6 +3297,7 @@ create policy "Users read only their own chats" on messages for select using (au
           else if (a === 'pin') { chat.pinned = !chat.pinned; saveState(); renderSidebar(); }
           else if (a === 'mute') { chat.muted = !chat.muted; saveState(); renderSidebar(); }
           else if (a === 'clear') { chat.messages = []; chat.pinnedMessageId = null; saveState(); renderMain(); renderSidebar(); showToast('Chat cleared'); }
+          else if (a === 'delete') openDeleteChatModal(chat);
         });
       });
     });
@@ -3478,6 +3510,15 @@ create policy "Users read only their own chats" on messages for select using (au
     openModal(`
       <div class="p-5 space-y-3">
         <h3 class="font-bold text-base">Edit Profile</h3>
+        <div class="flex items-center gap-3 pb-1">
+          <div class="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white font-bold flex items-center justify-center overflow-hidden shrink-0 ring-2 ring-wa-teal/40">
+            ${state.settings.profilePhoto ? `<img src="${state.settings.profilePhoto}" alt="Profile" class="w-full h-full object-cover" />` : esc(getMyInitials())}
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="ep-upload-photo" type="button" class="px-3 py-1.5 rounded-xl bg-wa-teal text-[#0b141a] text-xs font-bold hover:bg-wa-tealHover transition">Upload Photo</button>
+            ${state.settings.profilePhoto ? `<button id="ep-remove-photo" type="button" class="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-semibold hover:bg-rose-500/25 transition">Remove</button>` : ''}
+          </div>
+        </div>
         <input id="ep-name" type="text" value="${esc(state.settings.profileName)}" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none" />
         <input id="ep-about" type="text" value="${esc(state.settings.profileAbout)}" class="w-full px-3.5 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none" />
         <div class="flex justify-end gap-2">
@@ -3487,6 +3528,9 @@ create policy "Users read only their own chats" on messages for select using (au
       </div>
     `, (box) => {
       box.querySelector('#m-cancel').addEventListener('click', closeModal);
+      box.querySelector('#ep-upload-photo').addEventListener('click', () => document.getElementById('file-avatar-input').click());
+      const epRem = box.querySelector('#ep-remove-photo');
+      if (epRem) epRem.addEventListener('click', () => { state.settings.profilePhoto = null; saveState(); renderAll(); openEditProfileModal(); showToast('Profile photo removed'); });
       box.querySelector('#m-save').addEventListener('click', () => {
         state.settings.profileName = box.querySelector('#ep-name').value.trim() || 'You';
         state.settings.profileAbout = box.querySelector('#ep-about').value.trim();
@@ -3618,6 +3662,21 @@ create policy "Users read only their own chats" on messages for select using (au
     e.target.value = '';
   });
 
+  document.getElementById('file-avatar-input').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      state.settings.profilePhoto = reader.result;
+      saveState();
+      renderAll();
+      if (modalOpen && document.getElementById('ep-upload-photo')) openEditProfileModal();
+      showToast('Profile picture updated!', 'image');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
   document.getElementById('file-import-input').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -3700,7 +3759,12 @@ create policy "Users read only their own chats" on messages for select using (au
     const av = document.getElementById('my-avatar-rail');
     if (!av) return;
     const acc = ensureAccountObj();
-    av.textContent = getMyInitials();
+    if (state.settings.profilePhoto) {
+      av.innerHTML = `<img src="${state.settings.profilePhoto}" alt="Me" class="w-full h-full object-cover rounded-full" />`;
+      av.classList.add('overflow-hidden');
+    } else {
+      av.textContent = getMyInitials();
+    }
     av.title = acc.loggedIn
       ? (acc.method === 'gmail' ? `Signed in: ${acc.gmail}` : `Signed in: @${acc.username}`)
       : 'Guest mode (click for Settings / Sign In)';
