@@ -1109,7 +1109,19 @@ create policy "Users read only their own chats" on messages for select using (au
     async ensureChatForRemoteSender(senderId) {
       let chat = state.chats.find(c => c.remoteId === senderId);
       if (chat) {
-        if (chat.remotePublicKeyJwk) await CryptoEngine.deriveWithRemotePublicKey(chat.id, chat.remotePublicKeyJwk);
+        // Refresh peer's public key if missing or empty so ECDH matches on both devices
+        if (!chat.remotePublicKeyJwk || !chat.remotePublicKeyJwk.x) {
+          try {
+            const { data: prof } = await this.client.from('profiles').select('public_key_jwk').eq('id', senderId).maybeSingle();
+            if (prof?.public_key_jwk?.x) {
+              chat.remotePublicKeyJwk = prof.public_key_jwk;
+              await CryptoEngine.deriveWithRemotePublicKey(chat.id, prof.public_key_jwk);
+              saveState();
+            }
+          } catch {}
+        } else {
+          await CryptoEngine.deriveWithRemotePublicKey(chat.id, chat.remotePublicKeyJwk);
+        }
         return chat;
       }
       if (!this.client) return null;
@@ -1147,11 +1159,14 @@ create policy "Users read only their own chats" on messages for select using (au
           .order('created_at', { ascending: true })
           .limit(200);
         if (!Array.isArray(rows) || !rows.length) return;
+        let addedAny = false;
         for (const row of rows) {
           const isMe = row.sender_id === user.id;
           const peerId = isMe ? row.receiver_id : row.sender_id;
           const chat = await this.ensureChatForRemoteSender(peerId);
-          if (!chat || chat.messages.some(m => m.id === row.id)) continue;
+          if (!chat) continue;
+          // Skip exact UUID match OR duplicate ciphertext packet already in chat
+          if (chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) continue;
           const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
           const text = await CryptoEngine.decryptText(chat.id, packet);
           const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
@@ -1159,8 +1174,12 @@ create policy "Users read only their own chats" on messages for select using (au
             id: row.id, sender: isMe ? 'me' : 'them', senderName: isMe ? 'You' : chat.name,
             time: t, status: 'read', starred: false, reactions: {}, packet
           }));
+          if (!isMe && state.activeChatId !== chat.id) chat.unread = (chat.unread || 0) + 1;
+          addedAny = true;
         }
-        saveState(); renderMain(); renderSidebar(); renderNav();
+        if (addedAny) {
+          saveState(); renderMain(); renderSidebar(); renderNav();
+        }
       } catch {}
     },
 
@@ -1176,7 +1195,7 @@ create policy "Users read only their own chats" on messages for select using (au
             if (!user) return;
             if (row.receiver_id !== user.id) return;
             const chat = await this.ensureChatForRemoteSender(row.sender_id);
-            if (!chat || chat.messages.some(m => m.id === row.id)) return;
+            if (!chat || chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
             const text = await CryptoEngine.decryptText(chat.id, packet);
             const newMsg = buildMessageFromDecrypted(text, {
@@ -1246,14 +1265,14 @@ create policy "Users read only their own chats" on messages for select using (au
       try {
         const { data: { user } } = await this.client.auth.getUser();
         if (!user) return { ok: false, error: 'Please log in with your account first' };
-        const { error } = await this.client.from('messages').insert({
+        const { data, error } = await this.client.from('messages').insert({
           sender_id: user.id,
           receiver_id: receiverId,
           iv: packet.iv,
           ciphertext: packet.ct
-        });
+        }).select('id').single();
         if (error) return { ok: false, error: error.message };
-        return { ok: true };
+        return { ok: true, id: data?.id || null };
       } catch (e) { return { ok: false, error: e?.message || 'Send failed' }; }
     }
   };
@@ -3039,6 +3058,17 @@ create policy "Users read only their own chats" on messages for select using (au
     const text = input.value.trim();
     if (!text) return;
 
+    if (chat.remoteId) {
+      await CloudSync.ensureReady();
+      // Always pull partner's latest published public key before encrypting
+      try {
+        const { data: prof } = await CloudSync.client.from('profiles').select('public_key_jwk').eq('id', chat.remoteId).maybeSingle();
+        if (prof?.public_key_jwk?.x) {
+          chat.remotePublicKeyJwk = prof.public_key_jwk;
+          await CryptoEngine.deriveWithRemotePublicKey(chat.id, prof.public_key_jwk);
+        }
+      } catch {}
+    }
     const packet = await CryptoEngine.encryptText(chat.id, text);
 
     if (state.editingMsgId) {
@@ -3070,7 +3100,9 @@ create policy "Users read only their own chats" on messages for select using (au
 
     if (chat.remoteId) {
       const sentRes = await CloudSync.pushEncrypted(chat.remoteId, packet);
+      if (sentRes?.ok && sentRes.id) msg.id = sentRes.id;
       msg.status = sentRes?.ok ? 'delivered' : 'sent';
+      saveState();
       renderMain();
       if (!sentRes?.ok) showToast(sentRes?.error || 'Could not send message', 'alert-circle', 'text-rose-500');
     } else {
