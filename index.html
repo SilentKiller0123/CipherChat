@@ -564,7 +564,8 @@
         gmail: '',
         inviteCode: 'CC-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
         isPublic: false, // false = Private (default), true = Publicly Discoverable
-        addedHandles: []
+        addedHandles: [],
+        registeredAccounts: {}
       },
       readReceipts: true,
       lastSeen: 'Everyone',
@@ -3359,7 +3360,8 @@ create policy "Users read only their own chats" on messages for select using (au
         loggedIn: false, method: 'guest', username: '', gmail: '',
         inviteCode: 'CC-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
         isPublic: false, // false = Private (default), true = Publicly Discoverable
-        addedHandles: []
+        addedHandles: [],
+        registeredAccounts: {}
       };
     }
     return state.settings.account;
@@ -3376,14 +3378,22 @@ create policy "Users read only their own chats" on messages for select using (au
   }
 
   function openAuthModal(defaultTab = 'username') {
-    let tab = defaultTab;
+    let tab = defaultTab; // 'username' | 'gmail'
+    let userMode = 'signup'; // 'signup' | 'login'
+
+    const getAccounts = () => {
+      const acc = ensureAccountObj();
+      if (!acc.registeredAccounts || typeof acc.registeredAccounts !== 'object') acc.registeredAccounts = {};
+      return acc.registeredAccounts;
+    };
+
     const render = () => {
       openModal(`
         <div class="p-5 space-y-4">
           <div class="flex items-center justify-between">
             <div>
-              <h3 class="font-bold text-lg">Sign in (Optional)</h3>
-              <p class="text-xs text-gray-500 dark:text-wa-darkMuted">Add friends with a username or Gmail, or continue as Guest.</p>
+              <h3 class="font-bold text-lg">${tab === 'gmail' ? 'Sign in with Gmail' : (userMode === 'signup' ? 'Create Account' : 'Log In')}</h3>
+              <p class="text-xs text-gray-500 dark:text-wa-darkMuted">Protected with salted SHA-256 password hashing.</p>
             </div>
             <button id="auth-close" class="w-8 h-8 rounded-full hover:bg-gray-100 dark:hover:bg-wa-darkPanel flex items-center justify-center">
               <i data-lucide="x" class="w-4 h-4"></i>
@@ -3391,24 +3401,43 @@ create policy "Users read only their own chats" on messages for select using (au
           </div>
 
           <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-gray-100 dark:bg-wa-darkPanel">
-            <button id="auth-tab-user" class="py-2 rounded-lg text-xs font-semibold transition ${tab === 'username' ? 'bg-white dark:bg-wa-darkHeader text-wa-teal shadow-sm' : 'text-gray-500'}">Username</button>
+            <button id="auth-tab-user" class="py-2 rounded-lg text-xs font-semibold transition ${tab === 'username' ? 'bg-white dark:bg-wa-darkHeader text-wa-teal shadow-sm' : 'text-gray-500'}">Username + Password</button>
             <button id="auth-tab-gmail" class="py-2 rounded-lg text-xs font-semibold transition ${tab === 'gmail' ? 'bg-white dark:bg-wa-darkHeader text-wa-teal shadow-sm' : 'text-gray-500'}">Gmail</button>
           </div>
 
           ${tab === 'username' ? `
-            <div class="space-y-3">
+            <div class="flex items-center justify-center gap-4 text-xs font-semibold border-b border-gray-200 dark:border-wa-darkBorder pb-2">
+              <button id="auth-mode-signup" class="${userMode === 'signup' ? 'text-wa-teal underline underline-offset-4' : 'text-gray-500'}">Sign Up (New)</button>
+              <button id="auth-mode-login" class="${userMode === 'login' ? 'text-wa-teal underline underline-offset-4' : 'text-gray-500'}">Log In (Existing)</button>
+            </div>
+
+            <div class="space-y-2.5">
               <div>
-                <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Choose a Username</label>
+                <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Username</label>
                 <div class="relative flex items-center">
                   <span class="absolute left-3 text-gray-400 font-bold text-sm">@</span>
-                  <input id="auth-username" type="text" placeholder="rahul_k" class="w-full pl-8 pr-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
+                  <input id="auth-username" type="text" placeholder="rahul_k" autocomplete="username" class="w-full pl-8 pr-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
                 </div>
               </div>
+              ${userMode === 'signup' ? `
+                <div>
+                  <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Display Name (optional)</label>
+                  <input id="auth-display" type="text" placeholder="Rahul Kumar" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
+                </div>
+              ` : ''}
               <div>
-                <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Display Name (optional)</label>
-                <input id="auth-display" type="text" placeholder="Rahul Kumar" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
+                <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Password</label>
+                <input id="auth-password" type="password" placeholder="${userMode === 'signup' ? 'At least 6 characters' : 'Enter your password'}" autocomplete="${userMode === 'signup' ? 'new-password' : 'current-password'}" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
               </div>
-              <button id="auth-submit-user" class="w-full py-2.5 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-sm font-bold transition">Continue with Username</button>
+              ${userMode === 'signup' ? `
+                <div>
+                  <label class="text-[11px] font-semibold text-gray-500 dark:text-wa-darkMuted block mb-1">Confirm Password</label>
+                  <input id="auth-password2" type="password" placeholder="Re-enter your password" autocomplete="new-password" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
+                </div>
+              ` : ''}
+              <button id="auth-submit-user" class="w-full py-2.5 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-sm font-bold transition">
+                ${userMode === 'signup' ? 'Create Protected Account' : 'Log In'}
+              </button>
             </div>
           ` : `
             <div class="space-y-3">
@@ -3421,7 +3450,7 @@ create policy "Users read only their own chats" on messages for select using (au
                 <input id="auth-gmail-name" type="text" placeholder="Your Name" class="w-full px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-wa-darkPanel text-sm outline-none border border-transparent focus:border-wa-teal" />
               </div>
               <p class="text-[11px] text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2">
-                Preview note: This saves a local Gmail profile now. Real Google Sign-In activates once you connect Supabase or Firebase.
+                Preview note: This saves a local Gmail profile now. Real Google Sign-In activates when Supabase Google Auth is enabled.
               </p>
               <button id="auth-submit-gmail" class="w-full py-2.5 rounded-xl bg-wa-teal hover:bg-wa-tealHover text-[#0b141a] text-sm font-bold flex items-center justify-center gap-2 transition">
                 <i data-lucide="mail" class="w-4 h-4"></i> Continue with Gmail
@@ -3441,26 +3470,71 @@ create policy "Users read only their own chats" on messages for select using (au
         box.querySelector('#auth-tab-user').addEventListener('click', () => { tab = 'username'; render(); });
         box.querySelector('#auth-tab-gmail').addEventListener('click', () => { tab = 'gmail'; render(); });
 
+        const ms = box.querySelector('#auth-mode-signup');
+        const ml = box.querySelector('#auth-mode-login');
+        if (ms) ms.addEventListener('click', () => { userMode = 'signup'; render(); });
+        if (ml) ml.addEventListener('click', () => { userMode = 'login'; render(); });
+
         const err = box.querySelector('#auth-err');
         const subUser = box.querySelector('#auth-submit-user');
         if (subUser) {
-          subUser.addEventListener('click', () => {
+          subUser.addEventListener('click', async () => {
             const raw = box.querySelector('#auth-username').value.trim().replace(/^@+/, '').toLowerCase();
+            const pass = box.querySelector('#auth-password').value;
             if (!/^[a-z0-9_]{3,20}$/.test(raw)) {
-              err.textContent = 'Use 3–20 letters, numbers, or underscores.';
+              err.textContent = 'Username must be 3–20 letters, numbers, or underscores.';
               return;
             }
-            const disp = box.querySelector('#auth-display').value.trim() || raw;
+            if (!pass || pass.length < 6) {
+              err.textContent = 'Password must be at least 6 characters.';
+              return;
+            }
+            const accounts = getAccounts();
             const acc = ensureAccountObj();
-            acc.loggedIn = true;
-            acc.method = 'username';
-            acc.username = raw;
-            acc.gmail = '';
-            state.settings.profileName = disp;
-            saveState(); closeModal(); renderAll();
-            showToast(`Signed in as @${raw}`, 'shield-check');
+
+            if (userMode === 'signup') {
+              const pass2 = box.querySelector('#auth-password2').value;
+              if (pass !== pass2) {
+                err.textContent = 'Passwords do not match.';
+                return;
+              }
+              if (accounts[raw]) {
+                err.textContent = 'That username is already taken. Please Log In instead.';
+                return;
+              }
+              const disp = box.querySelector('#auth-display').value.trim() || raw;
+              const salt = CryptoEngine.bufToBase64(crypto.getRandomValues(new Uint8Array(16)).buffer);
+              const passHash = await CryptoEngine.sha256Hex(salt + ':' + pass);
+              accounts[raw] = { displayName: disp, salt, passHash, createdAt: new Date().toISOString() };
+              acc.loggedIn = true;
+              acc.method = 'username';
+              acc.username = raw;
+              acc.gmail = '';
+              state.settings.profileName = disp;
+              saveState(); closeModal(); renderAll();
+              showToast(`Account @${raw} created & protected!`, 'shield-check');
+            } else {
+              const rec = accounts[raw];
+              if (!rec) {
+                err.textContent = 'No account found for @' + raw + '. Switch to Sign Up to create one.';
+                return;
+              }
+              const checkHash = await CryptoEngine.sha256Hex(rec.salt + ':' + pass);
+              if (checkHash !== rec.passHash) {
+                err.textContent = 'Incorrect password. Access denied.';
+                return;
+              }
+              acc.loggedIn = true;
+              acc.method = 'username';
+              acc.username = raw;
+              acc.gmail = '';
+              state.settings.profileName = rec.displayName || raw;
+              saveState(); closeModal(); renderAll();
+              showToast(`Welcome back, @${raw}!`, 'shield-check');
+            }
           });
         }
+
         const subGmail = box.querySelector('#auth-submit-gmail');
         if (subGmail) {
           subGmail.addEventListener('click', () => {
