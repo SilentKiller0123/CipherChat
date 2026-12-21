@@ -780,6 +780,12 @@ create policy "Users read only their own chats" on messages for select using (au
         return { ...baseMeta, type: 'game_challenge', gameType: g.gameType || 'math', gameTitle: g.gameTitle || 'Mind Game Duel', gameDesc: g.gameDesc || 'Tap to play!', durationLabel: g.durationLabel || '30s Blitz' };
       } catch {}
     }
+    if (typeof rawText === 'string' && rawText.startsWith('__REPLY_MSG__:')) {
+      try {
+        const rp = JSON.parse(rawText.slice('__REPLY_MSG__:'.length));
+        return { ...baseMeta, type: 'text', text: rp.text || '', replyToId: rp.replyToId || null };
+      } catch {}
+    }
     if (typeof rawText === 'string' && rawText.startsWith('__IMAGE__:')) {
       try {
         const img = JSON.parse(rawText.slice('__IMAGE__:'.length));
@@ -960,6 +966,18 @@ create policy "Users read only their own chats" on messages for select using (au
           const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
           const text = await CryptoEngine.decryptText(chat.id, packet);
           const t = row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : nowTime();
+          if (typeof text === 'string' && text.startsWith('__REACT_MSG__:')) {
+            try {
+              const rc = JSON.parse(text.slice('__REACT_MSG__:'.length));
+              const target = chat.messages.find(x => x.id === rc.targetId);
+              if (target) {
+                target.reactions = target.reactions || {};
+                target.reactions[rc.emoji] = rc.active ? 1 : 0;
+                addedAny = true;
+              }
+            } catch {}
+            continue;
+          }
           if (typeof text === 'string' && text.startsWith('__DELETE_MSG__:')) {
             try {
               const del = JSON.parse(text.slice('__DELETE_MSG__:'.length));
@@ -1012,6 +1030,18 @@ create policy "Users read only their own chats" on messages for select using (au
             if (!chat || chat.messages.some(m => m.id === row.id || (m.packet && m.packet.ct === row.ciphertext && m.packet.iv === row.iv))) return;
             const packet = { alg: 'AES-256-GCM', iv: row.iv, ct: row.ciphertext, fp: 'LIVE' };
             const text = await CryptoEngine.decryptText(chat.id, packet);
+            if (typeof text === 'string' && text.startsWith('__REACT_MSG__:')) {
+              try {
+                const rc = JSON.parse(text.slice('__REACT_MSG__:'.length));
+                const target = chat.messages.find(x => x.id === rc.targetId);
+                if (target) {
+                  target.reactions = target.reactions || {};
+                  target.reactions[rc.emoji] = rc.active ? 1 : 0;
+                  saveState(); renderMain(); renderSidebar();
+                }
+              } catch {}
+              return;
+            }
             if (typeof text === 'string' && text.startsWith('__DELETE_MSG__:')) {
               try {
                 const del = JSON.parse(text.slice('__DELETE_MSG__:'.length));
@@ -2719,8 +2749,18 @@ create policy "Users read only their own chats" on messages for select using (au
         const m = chat.messages.find(x => x.id === mid);
         if (!m) return;
         m.reactions = m.reactions || {};
-        m.reactions[em] = (m.reactions[em] || 0) === 1 ? 0 : 1;
+        const nextVal = (m.reactions[em] || 0) === 1 ? 0 : 1;
+        m.reactions[em] = nextVal;
         saveState(); renderMain();
+        if (chat.remoteId) {
+          (async () => {
+            try {
+              const rcStr = '__REACT_MSG__:' + JSON.stringify({ targetId: m.id, emoji: em, active: nextVal === 1 });
+              const pkt = await CryptoEngine.encryptText(chat.id, rcStr);
+              await CloudSync.pushEncrypted(chat.remoteId, pkt);
+            } catch {}
+          })();
+        }
       });
     });
     main.querySelectorAll('[data-action-reply]').forEach(btn => {
@@ -2992,7 +3032,10 @@ create policy "Users read only their own chats" on messages for select using (au
         }
       } catch {}
     }
-    const packet = await CryptoEngine.encryptText(chat.id, text);
+    const wireText = (chat.remoteId && state.replyToMsgId && !state.editingMsgId)
+      ? ('__REPLY_MSG__:' + JSON.stringify({ replyToId: state.replyToMsgId, text }))
+      : text;
+    const packet = await CryptoEngine.encryptText(chat.id, wireText);
 
     if (state.editingMsgId) {
       const m = chat.messages.find(x => x.id === state.editingMsgId);
@@ -4602,7 +4645,10 @@ create policy "Users read only their own chats" on messages for select using (au
     const chat = state.chats.find(c => c.id === gm.chatId);
     const info = MIND_GAMES[gm.type] || MIND_GAMES.math;
     if (!chat) return;
-    const winnerText = gm.meScore > gm.oppScore ? 'You Won!' : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won`);
+    const myLabel = (state.settings?.profileName && state.settings.profileName !== 'You')
+      ? state.settings.profileName
+      : (state.settings?.account?.username ? '@' + state.settings.account.username : 'Player 1');
+    const winnerText = gm.meScore > gm.oppScore ? `${myLabel} Won! 🏆` : (gm.meScore === gm.oppScore ? 'Match Tied!' : `${chat.name} Won! 🏆`);
     const payloadStr = '__GAME_RESULT__:' + JSON.stringify({ gameType: gm.type, gameTitle: info.title, winnerText, meScore: gm.meScore, oppScore: gm.oppScore, oppName: chat.name });
     let packet = null;
     if (chat.remoteId) {
@@ -4631,7 +4677,10 @@ create policy "Users read only their own chats" on messages for select using (au
     const iconEl = document.getElementById('gm-win-icon');
 
     if (meWon) {
-      titleEl.textContent = 'YOU WIN! 🏆';
+      const myWinLabel = (state.settings?.profileName && state.settings.profileName !== 'You')
+        ? state.settings.profileName
+        : (state.settings?.account?.username ? '@' + state.settings.account.username : 'YOU');
+      titleEl.textContent = `${myWinLabel.toUpperCase()} WINS! 🏆`;
       titleEl.className = 'text-2xl font-black tracking-tight mb-1 text-wa-teal';
       subEl.textContent = `You defeated ${oppName} with sharp reflexes!`;
       iconEl.className = 'w-20 h-20 mx-auto rounded-full bg-amber-400/20 text-amber-400 flex items-center justify-center mb-3 ring-4 ring-amber-400/30';
